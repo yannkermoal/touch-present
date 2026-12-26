@@ -414,28 +414,11 @@ final class Talks {
             let found = await self?.passages(for: talk) ?? [], hits = found.map(\.hit)
             let parts = await Task.detached(priority: .userInitiated) { ChatPart.read(talk.messages, folder: place) }.value
             guard !Task.isCancelled else { return }
-            var order = ChatOrder(parts: parts, passages: found.map(\.passage), web: talk.options.web, deep: talk.options.deep && !spoken,
+            let order = ChatOrder(parts: parts, passages: found.map(\.passage), web: talk.options.web, deep: talk.options.deep && !spoken,
                                   files: talk.options.files == true && !spoken, container: talk.container, style: talk.options.style.flatMap(ChatStyle.init),
                                   spoken: spoken, instructions: instructions, project: project)
-            var why: String?
             do {
-                var isDone = false
-                while !isDone {
-                    do {
-                        try await self?.receive(client.chat(order), id, hits)
-                        isDone = true
-                    } catch let error as ClaudeClient.Failure where error.lostContainer && order.container != nil {
-                        // La machine a expiré : une neuve prend la suite.
-                        order.container = nil
-                    } catch let error as ClaudeClient.Failure where error.refusesFiles && order.files {
-                        order.files = false
-                        why = String(localized: "La création de fichiers est désactivée pour cette clé, dans la Console Claude.")
-                    } catch let error as ClaudeClient.Failure where error.refusesWeb && order.web {
-                        // Recherche coupée pour cette clé : la réponse vient quand même, sans elle.
-                        order.web = false
-                        why = String(localized: "La recherche sur le Web est désactivée pour cette clé, dans la Console Claude.")
-                    }
-                }
+                let why = try await client.reply(to: order) { self?.receive($0, id, hits) }
                 let made = await self?.collect(id, client) ?? []
                 if !Task.isCancelled { self?.finish(id, note: why, made: made) }
             } catch {
@@ -444,16 +427,13 @@ final class Talks {
         }
     }
 
-    private func receive(_ stream: AsyncThrowingStream<ClaudeDraft, any Error>, _ id: UUID, _ hits: [ShelfHit]) async throws {
-        for try await draft in stream {
-            guard !Task.isCancelled else { return }
-            latest[id] = (draft, hits)
-            guard drawing.insert(id).inserted else { continue }
-            Task {
-                try? await Task.sleep(for: .milliseconds(70))
-                drawing.remove(id)
-                if live[id] != nil, let latest = latest[id] { live[id] = latest.draft }
-            }
+    private func receive(_ draft: ClaudeDraft, _ id: UUID, _ hits: [ShelfHit]) {
+        latest[id] = (draft, hits)
+        guard drawing.insert(id).inserted else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(70))
+            drawing.remove(id)
+            if live[id] != nil, let latest = latest[id] { live[id] = latest.draft }
         }
     }
 
@@ -552,6 +532,23 @@ final class Talks {
         return {}
         #endif
     }
+}
+
+extension Talks: VoicePartner {
+    func ask(_ text: String, options: ChatOptions, in talk: UUID?, project: UUID?, passes: Bool) -> UUID? {
+        send(text, options: options, in: talk, project: project, passes: passes, spoken: true)
+    }
+
+    func reply(in id: UUID) -> (text: String, isDone: Bool)? {
+        if let draft = live[id] { return (draft.marked, false) }
+        return talk(id)?.messages.last.flatMap { $0.role == .assistant ? ($0.text, true) : nil }
+    }
+
+    func trouble(in id: UUID) -> String? { failures[id] }
+}
+
+extension VoiceTalk {
+    static let shared = VoiceTalk(Talks.shared)
 }
 
 /// Un message pas encore envoyé.

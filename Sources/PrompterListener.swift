@@ -128,12 +128,16 @@ final class PrompterListener: NSObject, ObservableObject {
     }
 
     @MainActor private func ear(for line: Line, _ locale: Locale) async throws -> Ear {
-        let onText: @MainActor (EarText) -> Void = { [weak self, weak line] in
+        try await Self.ear(locale) { [weak self] in
+            self?.status = String(localized: "macOS télécharge le modèle de votre langue…")
+        } onText: { [weak self, weak line] in
             if let self, let line { self.ingest($0.text, final: $0.isFinal, line) }
         }
-        if #available(macOS 26.0, *), let ear = try? await StreamingEar.open(locale, onDownload: { [weak self] in
-            self?.status = String(localized: "macOS télécharge le modèle de votre langue…")
-        }, onText: onText) { return ear }
+    }
+
+    /// La meilleure reconnaissance de ce Mac.
+    @MainActor static func ear(_ locale: Locale, onDownload: @escaping @MainActor () -> Void, onText: @escaping @MainActor (EarText) -> Void) async throws -> Ear {
+        if #available(macOS 26.0, *), let ear = try? await StreamingEar.open(locale, onDownload: onDownload, onText: onText) { return ear }
         return try await ClassicEar.open(locale, onText: onText)
     }
 
@@ -286,6 +290,62 @@ private final class ScreenSoundCapture: NSObject, SoundCapture, SCStreamOutput, 
 }
 
 // MARK: - Avant macOS 26
+
+/// Le micro, transcrit au fil de l'eau par le Mac. Rien n'est enregistré. Pour discuter à voix haute.
+@MainActor
+final class Microphone {
+    #if DEBUG
+    /// Dans les essais, des phrases à dire à la place du micro.
+    static var script: [String] = []
+    private var recital: Task<Void, Never>?
+    #endif
+    private var ear: Ear?
+    private var capture: SoundCapture?
+
+    /// `onEnd` : l'écoute s'est arrêtée seule, avec la raison à montrer.
+    func start(onDownload: @escaping @MainActor () -> Void, onText: @escaping @MainActor (EarText) -> Void, onEnd: @escaping (String?) -> Void) async throws {
+        #if DEBUG
+        if !Self.script.isEmpty { return recite(Self.script.removeFirst(), onText) }
+        #endif
+        guard await MicRecorder.permission() else {
+            throw Transcriber.Failure.unavailable(String(localized: "Autorisez le micro pour Leurenn dans Réglages Système › Confidentialité."))
+        }
+        let ear = try await PrompterListener.ear(Transcriber.locale, onDownload: onDownload, onText: onText), capture = MicCapture()
+        do {
+            // Arrêtée pendant la préparation : on n'ouvre pas le son.
+            try Task.checkCancellation()
+            try await capture.start({ [weak ear] in ear?.hear($0) }, onEnd: { onEnd(String(localized: "L'écoute s'est arrêtée.")) })
+            try Task.checkCancellation()
+        } catch {
+            capture.stop()
+            ear.stop()
+            throw error
+        }
+        (self.ear, self.capture) = (ear, capture)
+    }
+
+    #if DEBUG
+    private func recite(_ line: String, _ onText: @escaping @MainActor (EarText) -> Void) {
+        let words = line.split(separator: " ")
+        recital = Task {
+            for count in 1...max(1, words.count) {
+                try? await Task.sleep(for: .milliseconds(120))
+                if Task.isCancelled { return }
+                onText(EarText(text: words.prefix(count).joined(separator: " "), isFinal: count == words.count))
+            }
+        }
+    }
+    #endif
+
+    func stop() {
+        #if DEBUG
+        recital?.cancel()
+        #endif
+        capture?.stop()
+        ear?.stop()
+        (ear, capture) = (nil, nil)
+    }
+}
 
 /// L'ancienne reconnaissance d'Apple, limitée à environ une minute : la suivante démarre après un silence, à la fin
 /// d'une phrase passé 40 s, ou d'office à 55 s.

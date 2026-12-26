@@ -12,7 +12,7 @@ struct ChatAttachment: Codable, Equatable, Identifiable {
     /// Le fichier dans le dossier : l'image prête à l'envoi, ou le texte lu dans le document.
     var file: String
     var letters: Int?
-    /// Le PDF lui-même, sur l'iPhone : l'IA en voit aussi les images. `file` en garde le texte.
+    /// Le PDF lui-même, s'il est court : l'IA en voit aussi les images. `file` en garde le texte.
     var whole: String?
 
     var files: [String] { [file] + (whole.map { [$0] } ?? []) }
@@ -24,6 +24,20 @@ struct ChatStep: Codable, Equatable {
     var kind: Kind
     var title: String
     var detail: String?
+
+    var icon: String { kind == .search ? "magnifyingglass" : kind == .page ? "globe" : "terminal" }
+
+    /// « Réflexion de 8 s · 2 recherches · 1 page lue ».
+    static func summary(thought: String?, seconds: Int?, steps: [ChatStep]) -> String {
+        func count(_ kind: Kind) -> Int { steps.filter { $0.kind == kind }.count }
+        let searches = count(.search), pages = count(.page), runs = count(.code)
+        var parts: [String] = []
+        if thought != nil { parts.append((seconds ?? 0) > 0 ? String(localized: "Réflexion de \(seconds ?? 0) s") : String(localized: "Courte réflexion")) }
+        if searches > 0 { parts.append(searches == 1 ? String(localized: "1 recherche") : String(localized: "\(searches) recherches")) }
+        if pages > 0 { parts.append(pages == 1 ? String(localized: "1 page lue") : String(localized: "\(pages) pages lues")) }
+        if runs > 0 { parts.append(runs == 1 ? String(localized: "1 calcul") : String(localized: "\(runs) calculs")) }
+        return parts.joined(separator: " · ")
+    }
 }
 
 /// Source citée par une réponse, numérotée dans l'ordre : un passage d'un document, ou une page Web.
@@ -50,7 +64,7 @@ struct ChatMessage: Codable, Equatable, Identifiable {
     /// Modèle qui a répondu.
     var author: String?
     var note: String?
-    /// Résumé de la réflexion, sa durée, et ce que l'IA a fait avant de répondre (iPhone).
+    /// Résumé de la réflexion, sa durée, et ce que l'IA a fait avant de répondre.
     var thought: String?
     var seconds: Int?
     var steps: [ChatStep]?
@@ -74,7 +88,7 @@ struct ChatTalk: Codable, Equatable, Identifiable {
     var pinned = false
     var options = ChatOptions()
     var messages: [ChatMessage] = []
-    /// Les autres versions, le projet, et la machine où Claude garde les fichiers de cette discussion (iPhone).
+    /// Les autres versions, le projet, et la machine où Claude garde les fichiers de cette discussion.
     var branches: [ChatBranch]?
     var project: UUID?
     var container: String?
@@ -109,9 +123,9 @@ struct ChatOptions: Codable, Equatable {
     var deep = false
     /// Documents : nil (aucun), « all » ou l'identifiant d'une bibliothèque.
     var library: String?
-    /// Voir `ChatStyle` (iPhone).
+    /// Voir `ChatStyle`.
     var style: String?
-    /// Créer des fichiers et calculer, sur une machine d'Anthropic (iPhone).
+    /// Créer des fichiers et calculer, sur une machine d'Anthropic (Claude).
     var files: Bool?
 }
 
@@ -129,7 +143,8 @@ struct ChatPart {
     static let imageCount = 20
 
     /// Les messages d'une discussion, du plus ancien au plus récent, dans la limite de ce qui se renvoie. Lit les pièces jointes.
-    static func read(_ messages: [ChatMessage], folder: URL, textLimit: Int = ChatPart.textLimit) -> [ChatPart] {
+    /// `papers` : l'IA sait lire un PDF entier ; sinon, son texte.
+    static func read(_ messages: [ChatMessage], folder: URL, textLimit: Int = ChatPart.textLimit, papers: Bool = true) -> [ChatPart] {
         var out: [ChatPart] = [], letters = 0, bytes = 0, count = 0
         for message in messages.reversed() {
             var part = ChatPart(user: message.role == .user, text: message.role == .user ? message.text : ClaudeRender.unmarked(message.text))
@@ -140,7 +155,7 @@ struct ChatPart {
                 case .document where message.role == .assistant:
                     part.text += "\n\n(Fichier « \(item.name) » créé et remis à la personne.)"
                 case .document:
-                    if let whole = item.whole, let data = try? Data(contentsOf: folder.appendingPathComponent(whole)), bytes + data.count * 4 / 3 <= imageBytes {
+                    if papers, let whole = item.whole, let data = try? Data(contentsOf: folder.appendingPathComponent(whole)), bytes + data.count * 4 / 3 <= imageBytes {
                         bytes += data.count * 4 / 3
                         part.papers.append((item.name, data.base64EncodedString()))
                         continue

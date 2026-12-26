@@ -565,12 +565,59 @@ final class ClaudeAnswer: ObservableObject {
         self.stage = stage
     }
 
-    func streamChat(_ request: URLRequest, passages: [PassageHit] = [], web: Bool = false, withoutWeb: URLRequest? = nil) {
+    /// Gemini ou un modèle local.
+    func streamChat(_ request: URLRequest, passages: [PassageHit] = []) {
         guard state == .waiting else { return }
         self.passages = passages
-        self.web = web
         stage = nil
-        task = Task { [weak self] in await self?.stream(request, withoutWeb: withoutWeb) }
+        task = Task { [weak self] in await self?.stream(request) }
+    }
+
+    /// Claude dans une discussion : sa réflexion, ses étapes et son texte, redessinés quelques fois par seconde.
+    @Published private(set) var draft: ClaudeDraft?
+    /// Le dernier état reçu.
+    private(set) var latest: ClaudeDraft?
+    /// Les fichiers qu'il a créés.
+    private(set) var made: [ChatAttachment] = []
+    private var isDrawing = false
+
+    /// Le texte de la discussion, avec les numéros de ses sources.
+    var marked: String { latest?.marked ?? ClaudeRender.raw(self) }
+
+    /// `collect` range les fichiers créés avec la discussion.
+    @MainActor func converse(_ client: ClaudeClient, _ order: ChatOrder, passages: [PassageHit], collect: @escaping @MainActor ([String]) async -> [ChatAttachment]) {
+        guard state == .waiting else { return }
+        self.passages = passages
+        stage = nil
+        latest = ClaudeDraft()
+        draft = latest
+        task = Task { @MainActor [weak self] in
+            do {
+                let why = try await client.reply(to: order) { self?.receive($0) }
+                guard !Task.isCancelled, let self else { return }
+                if let files = self.latest?.files, !files.isEmpty {
+                    self.latest?.stage = .collecting
+                    self.draft = self.latest
+                    let made = await collect(files)
+                    guard !Task.isCancelled else { return }
+                    self.made = made
+                }
+                self.note = self.latest?.note ?? why
+                self.state = .done
+            } catch { if !Task.isCancelled { self?.fail(error.localizedDescription) } }
+        }
+    }
+
+    @MainActor private func receive(_ new: ClaudeDraft) {
+        latest = new
+        guard !isDrawing else { return }
+        isDrawing = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard let self else { return }
+            self.isDrawing = false
+            if self.latest != nil { self.draft = self.latest }
+        }
     }
 
     func failChat(_ message: String) { fail(message) }
@@ -582,6 +629,9 @@ final class ClaudeAnswer: ObservableObject {
         segments = []
         blocks = [:]
         note = nil
+        latest = nil
+        draft = nil
+        made = []
     }
 
     // MARK: Requête
@@ -687,13 +737,14 @@ final class ClaudeAnswer: ObservableObject {
     }
 
     /// Les passages, sous la forme que Claude sait citer.
+    static func title(of hit: PassageHit) -> String { "\(hit.fullTitle) (\(hit.fileName)\(hit.page > 0 ? ", p. \(hit.page)" : ""))" }
+
     static func searchResults(_ passages: [PassageHit]) -> [[String: Any]] {
         passages.enumerated().map { rank, hit in
-            let page = hit.page > 0 ? ", p. \(hit.page)" : ""
-            return [
+            [
                 "type": "search_result",
                 "source": "touchpresent://passage/\(hit.id)",
-                "title": "\(hit.fullTitle) (\(hit.fileName)\(page))",
+                "title": title(of: hit),
                 "content": [["type": "text", "text": text(of: hit, rank: rank)]],
                 "citations": ["enabled": true],
             ]

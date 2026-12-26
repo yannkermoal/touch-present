@@ -1,6 +1,8 @@
 import Foundation
 
-/// Claude, appelé directement depuis l'iPhone avec la clé de l'utilisateur, sans passer par le Mac.
+// Fichier commun au Mac et à l'iPhone.
+
+/// Claude, appelé directement avec la clé de l'utilisateur.
 struct ClaudeClient: Sendable {
     struct Failure: LocalizedError, Equatable {
         var message: String
@@ -241,7 +243,7 @@ struct ClaudeDraft: Sendable, Equatable {
         case reading(String)
         /// Un calcul ou un fichier en cours.
         case working
-        /// Les fichiers créés arrivent sur l'iPhone.
+        /// Les fichiers créés arrivent.
         case collecting
     }
 
@@ -272,6 +274,18 @@ struct ClaudeDraft: Sendable, Equatable {
         isDone = false
         isPaused = false
         note = nil
+    }
+
+    /// Ce qui se passe en ce moment, à montrer. `searches` : l'app a d'abord cherché dans les documents.
+    func status(searches: Bool) -> String {
+        switch stage {
+        case .searching(let query): return query.isEmpty ? String(localized: "Recherche sur le Web…") : String(localized: "Recherche sur le Web : « \(query) »")
+        case .thinking: return String(localized: "Réflexion…")
+        case .reading(let page): return page.isEmpty ? String(localized: "Lecture d'une page…") : String(localized: "Lecture de \(page)…")
+        case .working: return steps.last.map { $0.title + "…" } ?? String(localized: "Calcul…")
+        case .collecting: return String(localized: "Réception des fichiers…")
+        case nil: return author == nil && searches ? String(localized: "Recherche dans vos documents…") : String(localized: "Réflexion…")
+        }
     }
 
     /// Les passages cités, dans l'ordre de leur première citation.

@@ -146,6 +146,8 @@ enum ChatDrop {
 /// La zone de saisie complète : pièces jointes, texte, choix du modèle et de ce que l'IA peut consulter.
 struct ChatComposer: View {
     @ObservedObject var model: ChatModel
+    /// Avant le premier message : un champ plus haut.
+    var roomy = false
     @ViewState private var height: CGFloat = ChatField.minHeight
 
     var body: some View {
@@ -154,7 +156,7 @@ struct ChatComposer: View {
             if model.editing != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "pencil").font(.system(size: 11, weight: .semibold))
-                    Text("Correction de votre dernier message : sa réponse sera refaite.").font(.system(size: 12))
+                    Text("Question corrigée : sa réponse sera refaite, l'ancienne reste à portée de flèche.").font(.system(size: 12))
                     Spacer()
                     ChatTool(icon: "xmark", help: String(localized: "Annuler la correction")) { model.cancelEditing() }
                 }
@@ -169,32 +171,68 @@ struct ChatComposer: View {
                           send: { model.send() }, escape: { model.escape() }, paste: { model.take($0) })
                     .frame(height: height)
             }
-            .padding(.horizontal, 4)
-            HStack(spacing: 6) {
-                Menu {
-                    Button { model.chooseFiles() } label: { Label("Image ou document…", systemImage: "paperclip") }
-                    Button { model.capture() } label: { Label("Capturer une zone de l'écran", systemImage: "camera.viewfinder") }
-                    Button { model.pasteClipboard() } label: { Label("Coller l'image du presse-papiers", systemImage: "doc.on.clipboard") }
-                } label: { chip("plus", nil, on: false) }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().named("Joindre une image ou un document")
-                if model.engine?.maker == .claude {
-                    toggle("globe", String(localized: "Web"), model.options.web, String(localized: "L'IA peut chercher sur le Web (environ 1 centime par recherche)")) { model.options.web.toggle() }
-                    toggle("brain", String(localized: "Réfléchir"), model.options.deep, String(localized: "L'IA prend le temps de réfléchir : plus lent, plus cher, meilleur sur un sujet difficile")) { model.options.deep.toggle() }
-                }
-                if !LibraryStore.shared.enabled.isEmpty { libraryMenu }
-                Spacer(minLength: 6)
-                engineMenu
-                if model.answering {
-                    round("stop.fill", String(localized: "Arrêter la réponse"), true) { model.stop() }
-                } else {
-                    round("arrow.up", String(localized: "Envoyer"), model.canSend) { model.send() }
-                }
+            .padding(.horizontal, 4).frame(minHeight: roomy ? 46 : nil, alignment: .top)
+            // Quand la place manque, les réglages perdent leur nom avant de se couper.
+            ViewThatFits(in: .horizontal) {
+                tools(named: true)
+                tools(named: false)
             }
         }
         .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 10)
         .background(shape.fill(Color.white.opacity(0.06)))
         .overlay(shape.inset(by: 0.5).stroke(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
         .overlay(IridescentRim(shape: shape, strength: model.answering || model.dropping ? Nacre.full : 0, period: Nacre.livePeriod))
+    }
+
+    private func tools(named: Bool) -> some View {
+        let isClaude = model.engine?.maker == .claude, libraries = LibraryStore.shared.enabled
+        return HStack(spacing: 6) {
+                Menu {
+                    Button { model.chooseFiles() } label: { Label("Image ou document…", systemImage: "paperclip") }
+                    Button { model.capture() } label: { Label("Capturer une zone de l'écran", systemImage: "camera.viewfinder") }
+                    Button { model.pasteClipboard() } label: { Label("Coller l'image du presse-papiers", systemImage: "doc.on.clipboard") }
+                    let ideas = ChatIdea.offered(model.engine?.maker)
+                    if model.isBlank, !ideas.isEmpty {
+                        Menu { ForEach(ideas) { idea in Button { model.start(idea) } label: { Label(idea.name, systemImage: idea.icon) } } } label: { Label("Partir d'une idée", systemImage: "lightbulb") }
+                    }
+                    Divider()
+                    if isClaude {
+                        Toggle(isOn: $model.options.web) { Label("Chercher sur le Web", systemImage: "globe") }
+                        Toggle(isOn: Binding(get: { model.options.files == true }, set: { model.options.files = $0 ? true : nil })) { Label("Créer des fichiers et calculer", systemImage: "doc.badge.gearshape") }
+                    }
+                    Picker(selection: $model.options.style) {
+                        Text("Normal").tag(String?.none)
+                        ForEach(ChatStyle.allCases) { Text($0.name).tag(String?.some($0.rawValue)) }
+                    } label: { Label("Style de réponse", systemImage: "textformat") }
+                    .pickerStyle(.menu)
+                    if !libraries.isEmpty {
+                        Picker(selection: $model.options.library) {
+                            Text("Sans mes documents").tag(String?.none)
+                            Text("Toutes mes bibliothèques").tag(String?.some("all"))
+                            ForEach(libraries) { Text($0.name).tag(String?.some($0.id.uuidString)) }
+                        } label: { Label("Consulter mes documents", systemImage: "books.vertical") }
+                        .pickerStyle(.menu)
+                    }
+                } label: { ChatChip(icon: "plus") }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().named("Joindre et régler")
+                // Seuls les réglages en marche se montrent ; un clic les coupe.
+                if isClaude, model.options.deep { active("brain", String(localized: "Réfléchir")) { model.options.deep = false } }
+                if isClaude, model.options.files == true { active("doc.badge.gearshape", String(localized: "Fichiers")) { model.options.files = nil } }
+                if let style = model.options.style.flatMap(ChatStyle.init) { active("textformat", style.name) { model.options.style = nil } }
+                if let chosen = model.options.library, !libraries.isEmpty {
+                    active("books.vertical", libraries.first { $0.id.uuidString == chosen }?.name ?? String(localized: "Mes documents")) { model.options.library = nil }
+                }
+                Spacer(minLength: 6)
+                engineMenu
+                if model.answering {
+                    round("stop.fill", String(localized: "Arrêter la réponse"), true) { model.stop() }
+                } else if model.isBlank, model.engine != nil {
+                    round("waveform", String(localized: "Parler avec l'IA"), true) { model.beginVoice() }
+                } else {
+                    round("arrow.up", String(localized: "Envoyer"), model.canSend) { model.send() }
+                }
+        }
+        .environment(\.chatChipsNamed, named)
     }
 
     private var uploads: some View {
@@ -226,22 +264,6 @@ struct ChatComposer: View {
         .scrollIndicators(.never)
     }
 
-    private var libraryMenu: some View {
-        let libraries = LibraryStore.shared.enabled, chosen = model.options.library
-        let name = chosen == nil ? String(localized: "Documents") : chosen == "all" ? String(localized: "Mes documents")
-            : libraries.first { $0.id.uuidString == chosen }?.name ?? String(localized: "Documents")
-        return Menu {
-            Picker("", selection: $model.options.library) {
-                Text("Sans mes documents").tag(String?.none)
-                Text("Toutes mes bibliothèques").tag(String?.some("all"))
-                ForEach(libraries) { Text($0.name).tag(String?.some($0.id.uuidString)) }
-            }
-            .pickerStyle(.inline).labelsHidden()
-        } label: { chip("books.vertical", name, on: chosen != nil) }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .named(String(localized: "Documents consultés : les passages utiles partent avec votre message"))
-    }
-
     private var engineMenu: some View {
         Menu {
             ForEach(ChatEngine.all) { engine in
@@ -251,6 +273,7 @@ struct ChatComposer: View {
                 }
             }
             Divider()
+            if model.engine?.maker == .claude { Toggle("Réfléchir plus longtemps", isOn: $model.options.deep) }
             Button("Réglages de l'IA…") { SettingsWindowController.shared.show(.ai) }
         } label: {
             HStack(spacing: 5) {
@@ -262,20 +285,9 @@ struct ChatComposer: View {
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().nacreHover(Capsule()).named("Modèle qui répond")
     }
 
-    private func toggle(_ icon: String, _ title: String, _ on: Bool, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { chip(icon, title, on: on) }.buttonStyle(.plain).help(help)
-            .accessibilityLabel(title).accessibilityHint(help).accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func chip(_ icon: String, _ title: String?, on: Bool) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: title == nil ? 14 : 11.5, weight: .semibold))
-            if let title { Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1) }
-        }
-        .foregroundStyle(on ? Nacre.cyan : Color.white.opacity(0.7))
-        .padding(.horizontal, title == nil ? 0 : 11).frame(width: title == nil ? 30 : nil, height: 30)
-        .background(Capsule().fill(on ? Nacre.cyan.opacity(0.13) : Color.white.opacity(0.06)))
-        .contentShape(Capsule())
+    private func active(_ icon: String, _ title: String, _ off: @escaping () -> Void) -> some View {
+        Button(action: off) { ChatChip(icon: icon, title: title, on: true) }.buttonStyle(.plain).help(String(localized: "Désactiver « \(title) »"))
+            .accessibilityLabel(title).accessibilityHint(Text("Désactive ce réglage")).accessibilityAddTraits(.isSelected)
     }
 
     private func round(_ icon: String, _ help: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
@@ -284,6 +296,31 @@ struct ChatComposer: View {
                 .frame(width: 32, height: 32).background(Circle().fill(on ? Color.white.opacity(0.95) : Color.white.opacity(0.1))).contentShape(Circle())
         }
         .buttonStyle(.plain).disabled(!on).named(help)
+    }
+}
+
+private struct ChatChipsNamed: EnvironmentKey { static let defaultValue = true }
+private extension EnvironmentValues {
+    var chatChipsNamed: Bool { get { self[ChatChipsNamed.self] } set { self[ChatChipsNamed.self] = newValue } }
+}
+
+/// Un réglage du message ; sans son nom quand la place manque.
+private struct ChatChip: View {
+    let icon: String
+    var title: String?
+    var on = false
+    @Environment(\.chatChipsNamed) private var named
+
+    var body: some View {
+        let title = named ? title : nil
+        HStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: title == nil ? 14 : 11.5, weight: .semibold))
+            if let title { Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1) }
+        }
+        .foregroundStyle(on ? Nacre.cyan : Color.white.opacity(0.7))
+        .padding(.horizontal, title == nil ? 0 : 11).frame(width: title == nil ? 30 : nil, height: 30)
+        .background(Capsule().fill(on ? Nacre.cyan.opacity(0.13) : Color.white.opacity(0.06)))
+        .contentShape(Capsule())
     }
 }
 

@@ -167,6 +167,17 @@ enum ChatText {
     private final class Box { let value: AttributedString; init(_ value: AttributedString) { self.value = value } }
     private static let cache: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 4000; return c }()
 
+    /// Le texte seul, à lire à voix haute : sans code, sans dessin, sans numéros de sources.
+    static func spoken(_ raw: String) -> String {
+        blocks(ClaudeRender.unmarked(raw)).compactMap { block -> String? in
+            switch block {
+            case .heading(_, let text), .paragraph(let text), .item(_, _, let text), .quote(let text): return String(inline(text).characters)
+            default: return nil
+            }
+        }
+        .joined(separator: "\n")
+    }
+
     static func inline(_ text: String) -> AttributedString {
         if let known = cache.object(forKey: text as NSString) { return known.value }
         let value = ClaudeRender.prose(text)

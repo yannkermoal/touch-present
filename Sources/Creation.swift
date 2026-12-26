@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 /// Ce que Claude fabrique dans une réponse et qui s'ouvre en grand : une page interactive, un dessin ou un document.
 struct Creation: Equatable, Identifiable {
@@ -96,5 +97,24 @@ struct Creation: Equatable, Identifiable {
             for other in all(in: message.text) where other.kind == creation.kind && other.title == creation.title && out.last != other { out.append(other) }
         }
         return out
+    }
+}
+
+/// Ce qui sépare la page d'une création du reste du monde. Fichier commun au Mac et à l'iPhone.
+@MainActor
+enum CreationWall {
+    static func rules() async -> WKContentRuleList? {
+        // Ce langage de filtres ne connaît pas le « ou » : une règle par protocole.
+        let rule = "[" + ["https?", "wss?", "ftp", "file"].map { #"{"trigger":{"url-filter":"^\#($0):"},"action":{"type":"block"}}"# }.joined(separator: ",") + "]"
+        return try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "leurenn-hors-ligne", encodedContentRuleList: rule)
+    }
+
+    enum Way { case stay, leave(URL), refuse }
+
+    /// La page reste chez elle ; un lien choisi par la personne s'ouvre dans son navigateur.
+    static func decide(_ action: WKNavigationAction) -> Way {
+        guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .refuse }
+        if ["about", "data", "blob"].contains(scheme) { return .stay }
+        return action.navigationType == .linkActivated && ["http", "https"].contains(scheme) ? .leave(url) : .refuse
     }
 }

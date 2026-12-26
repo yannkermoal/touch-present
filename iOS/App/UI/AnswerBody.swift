@@ -47,17 +47,6 @@ struct AnswerBlocks: View {
     private func words(_ text: String) -> some View {
         Text(ChatText.inline(text)).lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
-
-    /// Le texte seul, à lire à voix haute : sans code, sans dessin, sans numéros de sources.
-    static func spoken(_ raw: String) -> String {
-        ChatText.blocks(ClaudeRender.unmarked(raw)).compactMap { block in
-            switch block {
-            case .heading(_, let text), .paragraph(let text), .item(_, _, let text), .quote(let text): String(ChatText.inline(text).characters)
-            default: nil
-            }
-        }
-        .joined(separator: "\n")
-    }
 }
 
 /// Un schéma, un graphique ou un tableau, à la largeur de l'écran.

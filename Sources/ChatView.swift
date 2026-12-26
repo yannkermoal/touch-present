@@ -7,13 +7,27 @@ struct ChatRootView: View {
     var body: some View {
         HStack(spacing: 0) {
             if model.sidebar { ChatSidebar(model: model).frame(width: 264) }
-            ZStack {
-                if model.gallery { ChatGallery(model: model) } else { ChatPage(model: model).id(model.current) }
+            GeometryReader { area in
+                let beside = area.size.width >= 780, creation = model.gallery ? nil : model.creation
+                HStack(spacing: 0) {
+                    if creation == nil || beside && !model.creationFills {
+                        ZStack {
+                            if model.gallery { ChatGallery(model: model) } else { ChatPage(model: model).id(model.current ?? model.project) }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    if let creation {
+                        ChatCreationPanel(model: model, creation: creation, fills: !beside || model.creationFills)
+                            .frame(width: beside && !model.creationFills ? (area.size.width * 0.54).rounded() : area.size.width)
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .disabled(model.talksAloud).accessibilityHidden(model.talksAloud)
         .background(Nacre.smokeFillColor)
         .overlay { if let picture = model.viewer { ChatViewer(model: model, picture: picture) } }
+        .overlay { if let project = model.editedProject { ChatProjectEditor(model: model, project: project).id(project.id) } }
+        .overlay { if model.talksAloud { ChatVoiceView(model: model) } }
         .background { shortcuts }
         .tint(brandColor)
         .environment(\.colorScheme, .dark)
@@ -28,7 +42,7 @@ struct ChatRootView: View {
             Button("") { model.sidebar.toggle() }.keyboardShortcut("s", modifiers: [.command, .control])
             Button("") { model.move(-1) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
             Button("") { model.move(1) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
-            Button("") { ChatWindowController.shared.stepAside() }.keyboardShortcut("w")
+            Button("") { ChatWindowController.shared.close() }.keyboardShortcut("w")
             Button("") { if !model.escape() { ChatWindowController.shared.stepAside() } }.keyboardShortcut(.cancelAction)
         }
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
@@ -50,8 +64,8 @@ private struct ChatSidebar: View {
                 Spacer()
                 ChatTool(icon: "sidebar.left", help: String(localized: "Masquer la liste (⌃⌘S)")) { model.sidebar = false }
             }
-            row("square.and.pencil", String(localized: "Nouvelle discussion"), "⌘N", on: model.current == nil && !model.gallery) { model.newTalk() }
-            row("photo.on.rectangle.angled", String(localized: "Images et schémas"), nil, on: model.gallery) { model.gallery = true }
+            row("square.and.pencil", String(localized: "Nouvelle discussion"), "⌘N", on: model.current == nil && model.project == nil && !model.gallery) { model.newTalk() }
+            row("photo.on.rectangle.angled", String(localized: "Images et créations"), nil, on: model.gallery) { model.gallery = true }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 TextField("Rechercher", text: $model.query).textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
@@ -66,6 +80,7 @@ private struct ChatSidebar: View {
             .onChange(of: model.searchFocus) { _ in searching = true }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    if model.query.isEmpty, model.store.loaded { projects }
                     ForEach(sections, id: \.title) { section in
                         Text(section.title.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
                             .padding(.leading, 12).padding(.top, 14).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
@@ -89,11 +104,27 @@ private struct ChatSidebar: View {
         .overlay(alignment: .trailing) { Rectangle().fill(Color.white.opacity(0.07)).frame(width: 1) }
     }
 
+    @ViewBuilder private var projects: some View {
+        let all = model.store.projects
+        if all.isEmpty { row("folder.badge.plus", String(localized: "Nouveau projet"), nil, on: false) { model.newProject() } } else {
+            HStack {
+                Text(String(localized: "Projets").uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                Spacer()
+                ChatTool(icon: "plus", help: String(localized: "Nouveau projet")) { model.newProject() }
+            }
+            .padding(.leading, 12).padding(.top, 6)
+            ForEach(all) { project in
+                row("folder", project.name, nil, on: model.project == project.id && !model.gallery) { model.openProject(project.id) }
+                    .contextMenu { Button("Modifier…") { model.editedProject = project } }
+            }
+        }
+    }
+
     private func row(_ icon: String, _ title: String, _ key: String?, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.white.opacity(0.8)).frame(width: 20)
-                Text(title).font(.system(size: 13, weight: on ? .semibold : .regular)).lineLimit(1)
+                Text(title).font(.system(size: 13, weight: on ? .medium : .regular)).lineLimit(1).minimumScaleFactor(0.88)
                 Spacer(minLength: 0)
                 if let key { KeyCap(text: key) }
             }
@@ -148,18 +179,22 @@ private struct ChatRow: View {
     }
 }
 
-private struct ChatTalkMenu: View {
+struct ChatTalkMenu: View {
     @ObservedObject var model: ChatModel
     let talk: ChatTalk
 
     var body: some View {
-        Button("Renommer") { model.sidebar = true; model.renaming = talk.id }
-        Button(talk.pinned ? "Désépingler" : "Épingler") { model.store.togglePin(talk.id) }
-        Divider()
+        let passes = model.store.isPassing(talk.id)
+        if !passes {
+            Button("Renommer") { model.sidebar = true; model.query = ""; model.renaming = talk.id }
+            Button(talk.pinned ? "Désépingler" : "Épingler") { model.store.togglePin(talk.id) }
+            ChatProjectMenu(model: model, talk: talk)
+            Divider()
+        }
         Button("Copier la discussion") { model.copyMarkdown(talk.id) }
         Button("Enregistrer en Markdown…") { model.export(talk.id) }
         Divider()
-        Button("Mettre à la corbeille", role: .destructive) { model.delete(talk.id) }
+        Button(passes ? "Effacer maintenant" : "Mettre à la corbeille", role: .destructive) { model.delete(talk.id) }
     }
 }
 
@@ -236,12 +271,16 @@ private struct ChatPage: View {
             let column = max(300, min(780, page.size.width - 56))
             VStack(spacing: 0) {
                 top
-                if let talk = model.talk { conversation(talk, column) } else { welcome(column) }
-                VStack(spacing: 7) {
-                    ChatComposer(model: model)
-                    Text(footer).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.4)).lineLimit(1)
-                }
-                .frame(width: column + 28).padding(.bottom, 12)
+                if let talk = model.talk {
+                    conversation(talk, column)
+                    VStack(spacing: 7) {
+                        ChatComposer(model: model)
+                        Text(footer).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.4)).help(model.isPassing ? "" : privacy)
+                    }
+                    .frame(width: column + 28).padding(.bottom, 12)
+                } else if let project = model.store.project(model.project) {
+                    ChatProjectHome(model: model, project: project, width: column)
+                } else { welcome(min(column, 680)) }
             }
             .frame(maxWidth: .infinity)
         }
@@ -249,11 +288,21 @@ private struct ChatPage: View {
     }
 
     private var footer: String {
+        if model.isPassing { return String(localized: "Discussion éphémère : rien ne sera gardé sur ce Mac.") }
         switch model.engine?.maker {
-        case .claude: return String(localized: "Claude peut se tromper. Vos messages partent à l'API d'Anthropic ; l'historique reste sur ce Mac.")
-        case .gemini: return String(localized: "Gemini peut se tromper. Vos messages partent à Google ; l'historique reste sur ce Mac.")
-        case .local: return String(localized: "Le modèle peut se tromper. Tout reste entre ce Mac et votre serveur local.")
+        case .claude: return String(localized: "Claude peut se tromper. Vérifiez ses réponses.")
+        case .gemini: return String(localized: "Gemini peut se tromper. Vérifiez ses réponses.")
+        case .local: return String(localized: "Le modèle peut se tromper. Vérifiez ses réponses.")
         case nil: return String(localized: "L'historique reste sur ce Mac.")
+        }
+    }
+
+    private var privacy: String {
+        switch model.engine?.maker {
+        case .claude: return String(localized: "Vos messages partent à l'API d'Anthropic ; l'historique reste sur ce Mac.")
+        case .gemini: return String(localized: "Vos messages partent à Google ; l'historique reste sur ce Mac.")
+        case .local: return String(localized: "Tout reste entre ce Mac et votre serveur local.")
+        case nil: return ""
         }
     }
 
@@ -273,32 +322,55 @@ private struct ChatPage: View {
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).nacreHover(Capsule())
                 .help(talk.shownTitle)
+                if let project = model.store.project(talk.project) {
+                    Button { model.openProject(project.id) } label: {
+                        Label(project.name, systemImage: "folder").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                            .padding(.horizontal, 9).frame(height: 26).contentShape(Capsule()).nacreHover(Capsule())
+                    }
+                    .buttonStyle(.plain).named(String(localized: "Ouvrir le projet « \(project.name) »"))
+                }
             }
             Spacer(minLength: 0)
+            if model.current == nil, model.project == nil {
+                Button { model.passes.toggle() } label: {
+                    Label("Éphémère", systemImage: model.passes ? "eye.slash.fill" : "eye.slash").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(model.passes ? 0.95 : 0.6)).padding(.horizontal, 11).frame(height: 28)
+                        .overlay(IridescentRim(shape: Capsule(), strength: model.passes ? Nacre.full : 0))
+                        .contentShape(Capsule()).nacreHover(Capsule(), enabled: !model.passes)
+                }
+                .buttonStyle(.plain).help("Une discussion qui ne laisse rien : elle s'efface dès qu'on la quitte")
+                .accessibilityAddTraits(model.passes ? .isSelected : [])
+            } else if model.isPassing {
+                Label("Éphémère", systemImage: "eye.slash.fill").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            }
         }
         .padding(.leading, model.sidebar ? 14 : 84).padding(.trailing, 14)
         .frame(height: 48)
     }
 
     private func conversation(_ talk: ChatTalk, _ column: CGFloat) -> some View {
-        let messages = talk.messages.suffix(shown), lastQuestion = talk.messages.last { $0.role == .user }?.id
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if talk.messages.count > shown {
-                    Button("Afficher les messages précédents") { shown += 40 }.buttonStyle(NacreButtonStyle()).frame(maxWidth: .infinity)
+        // Le dernier échange remplit la fenêtre : la question envoyée monte en haut, la réponse s'écrit dessous.
+        let messages = Array(talk.messages.suffix(shown)), last = messages.lastIndex { $0.role == .user } ?? 0
+        return GeometryReader { area in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if talk.messages.count > shown {
+                        Button("Afficher les messages précédents") { shown += 40 }.buttonStyle(NacreButtonStyle()).frame(maxWidth: .infinity)
+                    }
+                    ForEach(messages.prefix(last)) { row($0, talk, column) }
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(messages.dropFirst(last)) { row($0, talk, column) }
+                        if let live = model.live { ChatLiveView(answer: live, width: column, searches: talk.options.library != nil || model.store.project(talk.project)?.library != nil) { model.show($0) } }
+                        else if let failure = model.store.failures[talk.id] { problem(failure, "exclamationmark.triangle.fill") }
+                        else if talk.messages.last?.role == .user { problem(String(localized: "Cette question n'a pas reçu de réponse."), "arrow.clockwise") }
+                    }
+                    .frame(minHeight: max(0, area.size.height - 34), alignment: .top)
                 }
-                ForEach(messages) { message in
-                    ChatMessageView(message: message, talk: talk.id, width: column, last: message.id == talk.messages.last?.id || message.id == lastQuestion,
-                                    busy: model.answering, model: model).equatable()
-                }
-                if let live = model.live { ChatLiveView(answer: live, width: column) }
-                else if let failure = model.store.failures[talk.id] { problem(failure, "exclamationmark.triangle.fill") }
-                else if talk.messages.last?.role == .user { problem(String(localized: "Cette question n'a pas reçu de réponse."), "arrow.clockwise") }
+                .frame(width: column, alignment: .leading)
+                .padding(.top, 8).padding(.bottom, 26)
+                .frame(maxWidth: .infinity)
+                .background(ChatScrollFinder(scroll: scroll))
             }
-            .frame(width: column, alignment: .leading)
-            .padding(.top, 8).padding(.bottom, 26)
-            .frame(maxWidth: .infinity)
-            .background(ChatScrollFinder(scroll: scroll))
         }
         .overlay(alignment: .bottom) {
             if !scroll.following {
@@ -311,6 +383,12 @@ private struct ChatPage: View {
         .onChange(of: talk.messages.count) { _ in if talk.messages.last?.role == .user { scroll.toBottom() } }
     }
 
+    private func row(_ message: ChatMessage, _ talk: ChatTalk, _ column: CGFloat) -> some View {
+        let version = talk.version(of: message.id)
+        return ChatMessageView(message: message, talk: talk.id, width: column, last: message.id == talk.messages.last?.id, busy: model.answering,
+                               version: version?.number ?? 1, versions: version?.count ?? 1, model: model).equatable()
+    }
+
     private func problem(_ text: String, _ icon: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Label(text, systemImage: icon).font(.system(size: 13)).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
@@ -319,48 +397,26 @@ private struct ChatPage: View {
         }
     }
 
+    /// Comme une page blanche : une salutation et la zone de saisie, au milieu de la fenêtre.
     private func welcome(_ column: CGFloat) -> some View {
-        VStack(spacing: 22) {
-            Spacer()
-            Text("Que voulez-vous savoir ?").font(Nacre.display(28))
+        VStack(spacing: 28) {
+            Spacer(minLength: 0)
+            ChatGreeting(name: Self.firstName)
             if model.engine == nil {
                 Text("Aucune IA n'est réglée : ajoutez une clé Claude ou Gemini, ou un modèle local, dans Réglages › IA.")
                     .font(.system(size: 13.5)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
                 Button("Réglages de l'IA…") { SettingsWindowController.shared.show(.ai) }.buttonStyle(NacreButtonStyle(prominent: true))
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-                    idea("camera.viewfinder", String(localized: "Montrer mon écran"), String(localized: "Capturez une zone et posez votre question dessus")) { model.capture() }
-                    idea("point.3.connected.trianglepath.dotted", String(localized: "Dessiner un schéma"), String(localized: "Architecture, étapes, échanges entre systèmes")) { start(String(localized: "Dessine-moi le schéma de ")) }
-                    idea("chart.bar.xaxis", String(localized: "Comparer en tableau ou en graphique"), String(localized: "Des offres, des chiffres, des options")) { start(String(localized: "Compare dans un tableau : ")) }
-                    idea("doc.text", String(localized: "Interroger un document"), String(localized: "PDF, Word ou texte : résumé, points clés, questions")) { model.chooseFiles() }
-                }
-                .frame(maxWidth: 620)
+                ChatComposer(model: model, roomy: true)
+                if model.isPassing { Text(footer).font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, -12) }
             }
-            Spacer()
+            Spacer(minLength: 0)
+            Spacer(minLength: 0)
         }
         .frame(width: column)
     }
 
-    private func start(_ text: String) { model.draft = text; model.open(model.current) }
-
-    private func idea(_ icon: String, _ title: String, _ text: String, _ action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        return Button(action: action) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.white.opacity(0.8)).frame(width: 24)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 13, weight: .semibold))
-                    Text(text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .multilineTextAlignment(.leading)
-            .padding(14).frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-            .background(shape.fill(Color.white.opacity(0.05))).overlay(shape.strokeBorder(Color.white.opacity(0.08))).contentShape(shape)
-            .nacreHover(shape, fill: false)
-        }
-        .buttonStyle(.plain)
-    }
+    private static let firstName = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
 }
 
 // MARK: - Messages
@@ -370,14 +426,16 @@ private struct ChatMessageView: View, Equatable {
     let message: ChatMessage
     let talk: UUID
     let width: CGFloat
-    /// Dernière question ou dernière réponse : on peut la corriger ou la refaire.
+    /// La dernière réponse peut se refaire.
     let last: Bool
     let busy: Bool
+    let version: Int
+    let versions: Int
     let model: ChatModel
     @ViewState private var over = false
 
     static func == (a: Self, b: Self) -> Bool {
-        a.message == b.message && a.width == b.width && a.last == b.last && a.busy == b.busy && a.talk == b.talk
+        a.message == b.message && a.width == b.width && a.last == b.last && a.busy == b.busy && a.talk == b.talk && a.version == b.version && a.versions == b.versions
     }
 
     var body: some View {
@@ -396,13 +454,20 @@ private struct ChatMessageView: View, Equatable {
                     .frame(maxWidth: width * 0.8, alignment: .trailing)
             }
             HStack(spacing: 0) {
-                if !message.text.isEmpty { ChatTool(icon: "doc.on.doc", help: String(localized: "Copier")) { LauncherAction.copy(message.text, title: String(localized: "Message copié")) } }
-                if last, !busy { ChatTool(icon: "pencil", help: String(localized: "Corriger et renvoyer")) { model.edit(message) } }
+                HStack(spacing: 0) {
+                    if !message.text.isEmpty { ChatTool(icon: "doc.on.doc", help: String(localized: "Copier")) { LauncherAction.copy(message.text, title: String(localized: "Message copié")) } }
+                    if !busy { ChatTool(icon: "pencil", help: String(localized: "Corriger et renvoyer")) { model.edit(message) } }
+                }
+                .opacity(over ? 1 : 0)
+                if versions > 1 { turner }
             }
-            .opacity(over ? 1 : 0)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .contain).accessibilityLabel(Text("Vous"))
+    }
+
+    private var turner: some View {
+        ChatVersions(number: version, count: versions, busy: busy) { [model, talk, message] in model.store.turn(talk, message.id, by: $0) }
     }
 
     private var attachments: some View {
@@ -412,7 +477,7 @@ private struct ChatMessageView: View, Equatable {
             if !images.isEmpty {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: 8), count: min(images.count, max(1, Int(width / (side + 8))), 4)), alignment: .trailing, spacing: 8) {
                     ForEach(images) { item in
-                        let url = ChatStore.url(item, in: talk)
+                        let url = model.store.url(item, in: talk)
                         Button { model.viewer = ChatPicture(id: item.id.uuidString, name: item.name, talk: talk, date: message.date, file: url) } label: {
                             AsyncThumbnail(url: url, side: 900).frame(maxWidth: side, maxHeight: images.count == 1 ? 260 : 130, alignment: .trailing)
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -423,20 +488,24 @@ private struct ChatMessageView: View, Equatable {
                 .fixedSize(horizontal: true, vertical: false)
             }
             ForEach(documents) { item in
-                Button { NSWorkspace.shared.open(ChatStore.url(item, in: talk)) } label: { ChatDocumentChip(name: item.name) }
-                    .buttonStyle(.plain).named(String(localized: "Ouvrir le texte lu dans « \(item.name) »"))
+                Button { if let url = model.store.export(item, in: talk) { NSWorkspace.shared.open(url) } } label: { ChatDocumentChip(name: item.name) }
+                    .buttonStyle(.plain).named(item.whole == nil ? String(localized: "Ouvrir le texte lu dans « \(item.name) »") : String(localized: "Ouvrir « \(item.name) »"))
             }
         }
     }
 
     private var reply: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ChatTextView(raw: message.text, width: width)
+            if message.thought != nil || message.steps != nil { ChatPondering(thought: message.thought, seconds: message.seconds, steps: message.steps ?? []) }
+            ChatTextView(raw: message.text, width: width) { [model] in model.show($0) }
+            ForEach(message.attachments) { ChatMadeFile(item: $0, talk: talk, store: model.store) }
             if let note = message.note { Label(note, systemImage: "info.circle").font(.system(size: 12)).foregroundStyle(.secondary) }
             if !message.sources.isEmpty { ChatSources(sources: message.sources) }
             HStack(spacing: 0) {
+                if versions > 1 { turner }
                 ChatTool(icon: "doc.on.doc", help: String(localized: "Copier la réponse")) { LauncherAction.copy(message.plain, title: String(localized: "Réponse copiée")) }
-                if last, !busy { ChatTool(icon: "arrow.clockwise", help: String(localized: "Refaire la réponse")) { model.retry() } }
+                if !ChatText.spoken(message.text).isEmpty { ChatReadButton(message: message) }
+                if last, !busy { again }
                 ChatTool(icon: "note.text.badge.plus", help: String(localized: "Mettre dans un post-it")) {
                     PostItController.shared.addNote(text: message.plain)
                     Toast.show(icon: "note.text.badge.plus", title: String(localized: "Réponse dans un post-it"), message: String(message.plain.prefix(80)), autoHide: 3)
@@ -445,10 +514,26 @@ private struct ChatMessageView: View, Equatable {
                 if let author = message.author { Text(author).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.4)).padding(.leading, 8) }
             }
             .padding(.leading, -8)
-            .opacity(over || last ? 1 : 0)
+            .opacity(over || last || versions > 1 ? 1 : 0)
         }
         .environment(\.openURL, ChatSources.opener(message.sources))
         .accessibilityElement(children: .contain).accessibilityLabel(message.author ?? "IA")
+    }
+}
+
+private extension ChatMessageView {
+    /// Refaire, avec le même modèle ou un autre.
+    var again: some View {
+        Menu {
+            Button("Refaire") { model.retry() }
+            Section("Avec un autre modèle") {
+                ForEach(ChatEngine.all.filter { $0 != model.engine }) { engine in Button(engine.name) { model.retry(with: engine.id) } }
+            }
+        } label: {
+            Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.72))
+                .frame(width: 28, height: 28).contentShape(Circle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().nacreHover(Circle()).named("Refaire la réponse")
     }
 }
 
@@ -456,11 +541,21 @@ private struct ChatMessageView: View, Equatable {
 private struct ChatLiveView: View {
     @ObservedObject var answer: ClaudeAnswer
     let width: CGFloat
+    /// L'app a d'abord cherché dans les documents.
+    let searches: Bool
+    let open: (Creation) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !answer.segments.isEmpty { ChatTextView(raw: ClaudeRender.raw(answer), streaming: true, width: width) }
-            if let step {
+            if let draft = answer.draft {
+                let text = draft.marked, busy = text.isEmpty || draft.stage != nil
+                if busy || !draft.thought.isEmpty || !draft.steps.isEmpty {
+                    ChatPondering(thought: draft.thought.isEmpty ? nil : draft.thought, seconds: Int(draft.pondered.rounded()), steps: draft.steps,
+                                  status: busy ? draft.status(searches: searches) : nil)
+                }
+                if !text.isEmpty { ChatTextView(raw: text, streaming: true, width: width, open: open) }
+            } else if !answer.segments.isEmpty { ChatTextView(raw: ClaudeRender.raw(answer), streaming: true, width: width, open: open) }
+            if answer.draft == nil, let step {
                 HStack(spacing: 9) {
                     ProgressView().controlSize(.small)
                     Text(step).font(.system(size: 13)).foregroundStyle(.secondary)
@@ -532,22 +627,23 @@ private struct ChatGallery: View {
 
     var body: some View {
         let all = model.pictures()
-        let shown = all.filter { kind == 0 || (kind == 1) == ($0.file != nil) }
+        let shown = all.filter { kind == 0 || kind == ($0.file != nil ? 1 : $0.creation == nil ? 2 : 3) }
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 if !model.sidebar { ChatTool(icon: "sidebar.left", help: String(localized: "Afficher la liste (⌃⌘S)")) { model.sidebar = true } }
-                Text("Images et schémas").font(Nacre.display(20))
+                Text("Images et créations").font(Nacre.display(20))
                 Spacer()
                 Picker("", selection: $kind) {
                     Text("Tout").tag(0)
                     Text("Images").tag(1)
                     Text("Schémas").tag(2)
+                    Text("Créations").tag(3)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
             .padding(.leading, model.sidebar ? 24 : 84).padding(.trailing, 24).frame(height: 60)
             if shown.isEmpty {
-                Text(all.isEmpty ? String(localized: "Les images que vous envoyez et les schémas que l'IA dessine se retrouvent ici.") : String(localized: "Rien de ce type pour l'instant."))
+                Text(all.isEmpty ? String(localized: "Les images que vous envoyez, les schémas et les créations de l'IA se retrouvent ici.") : String(localized: "Rien de ce type pour l'instant."))
                     .font(.system(size: 13.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -568,11 +664,17 @@ private struct ChatTile: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        Button { model.viewer = picture } label: {
+        Button {
+            guard let creation = picture.creation else { model.viewer = picture; return }
+            model.open(picture.talk)
+            model.show(creation)
+        } label: {
             VStack(alignment: .leading, spacing: 7) {
                 ZStack {
                     shape.fill(Color.white.opacity(0.05))
-                    if let file = picture.file { AsyncThumbnail(url: file, side: 560).padding(6) } else { ChatVisualThumbnail(picture: picture).padding(10) }
+                    if let file = picture.file { AsyncThumbnail(url: file, side: 560).padding(6) }
+                    else if let creation = picture.creation { Image(systemName: creation.icon).font(.system(size: 34, weight: .light)).foregroundStyle(Nacre.cyan) }
+                    else { ChatVisualThumbnail(picture: picture).padding(10) }
                 }
                 .frame(height: 140).clipShape(shape).overlay(shape.strokeBorder(Color.white.opacity(0.08))).nacreHover(shape, fill: false)
                 Text(picture.name).font(.system(size: 12, weight: .medium)).lineLimit(1)

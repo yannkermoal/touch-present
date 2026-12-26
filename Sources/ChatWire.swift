@@ -71,78 +71,50 @@ struct ChatEngine: Identifiable, Equatable {
     }
 }
 
+extension ChatIdea {
+    /// Ce que ce modèle sait faire ici.
+    static func offered(_ maker: ChatEngine.Maker?) -> [Self] {
+        switch maker {
+        case .claude: return allCases
+        case .gemini: return [.diagram, .page, .comparison]
+        case .local: return [.diagram, .comparison]
+        case nil: return []
+        }
+    }
+}
+
 enum ChatWire {
     typealias Part = ChatPart
     static func textLimit(_ maker: ChatEngine.Maker) -> Int { maker == .local ? 24_000 : ChatPart.textLimit }
+
+    /// La discussion, à la mesure de ce que le modèle sait lire.
     static func parts(_ messages: [ChatMessage], folder: URL, maker: ChatEngine.Maker) -> [Part] {
-        ChatPart.read(messages, folder: folder, textLimit: textLimit(maker))
+        ChatPart.read(messages, folder: folder, textLimit: textLimit(maker), papers: maker != .local)
     }
 
-    // MARK: Consigne
-
-    static func system(maker: ChatEngine.Maker, web: Bool, passages: Bool) -> String {
-        var text = ChatPrompt.base(app: "une app Mac", web: web)
-        if passages {
-            text += ChatPrompt.passagesRule
-            if maker != .claude { text += ClaudeAnswer.numberingRule }
-        }
-        text = text.inAppLanguage + ClaudeAnswer.visualRule(weather: true)
-        text += "\n\nNous sommes le \(ChatPrompt.today)."
-        if !ChatConfig.instructions.isEmpty { text += "\n\nConsignes de la personne, valables dans toutes ses discussions :\n" + ChatConfig.instructions }
-        return text
+    /// Ce qui part pour un message. `spoken` : la réponse sera dite à voix haute.
+    static func order(_ engine: ChatEngine, _ talk: ChatTalk, parts: [Part], passages: [PassageHit], project: ChatProject?, spoken: Bool) -> ChatOrder {
+        let options = talk.options, claude = engine.maker == .claude
+        return ChatOrder(parts: parts, passages: passages.enumerated().map { ClaudeClient.Passage(title: ClaudeAnswer.title(of: $1), text: ClaudeAnswer.text(of: $1, rank: $0)) },
+                         web: claude && options.web, deep: claude && options.deep && !spoken, files: claude && options.files == true && !spoken,
+                         container: talk.container, style: options.style.flatMap(ChatStyle.init), spoken: spoken, instructions: ChatConfig.instructions,
+                         project: project, drawing: ClaudeAnswer.visualRule(weather: true), numbering: claude ? "" : ClaudeAnswer.numberingRule,
+                         creates: engine.maker != .local)
     }
 
     // MARK: Requêtes
 
-    /// `parts` : la discussion, le nouveau message à la fin ; `passages` : extraits des documents pour ce message.
-    /// `deep` : l'IA prend le temps de réfléchir (Claude).
-    static func request(_ engine: ChatEngine, parts: [Part], passages: [PassageHit] = [], web: Bool = false, deep: Bool = false,
-                        system: String? = nil, short: Bool = false) throws -> URLRequest {
-        let system = system ?? Self.system(maker: engine.maker, web: web, passages: !passages.isEmpty)
-        switch engine.maker {
-        case .claude:
-            guard let key = KeyVault.read(.claude) else { throw OnlineAI.Failure(message: String(localized: "Clé Claude illisible dans le trousseau.")) }
-            return try claude(engine.id, parts, passages, web: web, deep: deep, system: system, short: short, key: key)
-        case .gemini:
-            guard let key = KeyVault.read(.google) else { throw OnlineAI.Failure(message: String(localized: "Clé Google AI Studio illisible dans le trousseau.")) }
-            return try gemini(parts, passages, system: system, short: short, key: key)
-        case .local: return try local(parts, passages, system)
-        }
+    static func client(_ engine: ChatEngine) throws -> ClaudeClient {
+        guard let key = KeyVault.read(.claude) else { throw OnlineAI.Failure(message: String(localized: "Clé Claude illisible dans le trousseau.")) }
+        return ClaudeClient(key: key, model: engine.id)
     }
 
-    static func claude(_ model: String, _ parts: [Part], _ passages: [PassageHit] = [], web: Bool, deep: Bool,
-                       system: String, short: Bool = false, key: String) throws -> URLRequest {
-        let messages: [[String: Any]] = parts.enumerated().map { i, part in
-            var content: [[String: Any]] = i == parts.count - 1 ? ClaudeAnswer.searchResults(passages) : []
-            for image in part.images {
-                content.append(["type": "image", "source": ["type": "base64", "media_type": image.mediaType, "data": image.data]])
-            }
-            content.append(["type": "text", "text": part.text.isEmpty ? "Regarde l'image jointe." : part.text])
-            return ["role": part.user ? "user" : "assistant", "content": content]
-        }
-        var body: [String: Any] = [
-            "model": model,
-            "max_tokens": short ? 2000 : deep ? 32_000 : 16_000,
-            "stream": true,
-            "output_config": ["effort": deep ? "high" : "low"],
-            "system": system,
-            "messages": messages,
-        ]
-        // Haiku n'a pas de modèle de reprise côté serveur.
-        let fallback = !model.contains("haiku")
-        if fallback { body["fallbacks"] = "default" }
-        // La suite d'une discussion relit le cache au lieu de repayer tout l'historique.
-        if !short, parts.count > 1 || parts.contains(where: { !$0.images.isEmpty }) { body["cache_control"] = ["type": "ephemeral"] }
-        if web { body["tools"] = [["type": "web_search_20250305", "name": "web_search", "max_uses": ClaudeConfig.webSearchCount]] }
-        var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 300
-        request.setValue(key, forHTTPHeaderField: "x-api-key")
-        request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
-        if fallback { request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta") }
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return request
+    /// Gemini ou un modèle local ; Claude passe par `ClaudeClient`. `parts` : la discussion, le nouveau message à la fin ;
+    /// `passages` : extraits des documents pour ce message.
+    static func request(_ engine: ChatEngine, parts: [Part], passages: [PassageHit] = [], system: String, short: Bool = false) throws -> URLRequest {
+        guard engine.maker == .gemini else { return try local(parts, passages, system) }
+        guard let key = KeyVault.read(.google) else { throw OnlineAI.Failure(message: String(localized: "Clé Google AI Studio illisible dans le trousseau.")) }
+        return try gemini(parts, passages, system: system, short: short, key: key)
     }
 
     private static func withPassages(_ text: String, _ passages: [PassageHit]) -> String {
@@ -151,9 +123,10 @@ enum ChatWire {
 
     static func gemini(_ parts: [Part], _ passages: [PassageHit] = [], system: String, short: Bool = false, key: String) throws -> URLRequest {
         let contents: [[String: Any]] = parts.enumerated().map { i, part in
-            let images: [[String: Any]] = part.images.map { ["inline_data": ["mime_type": $0.mediaType, "data": $0.data]] }
+            let images: [[String: Any]] = part.papers.map { ["inline_data": ["mime_type": "application/pdf", "data": $0.data]] }
+                + part.images.map { ["inline_data": ["mime_type": $0.mediaType, "data": $0.data]] }
             let text = i == parts.count - 1 ? withPassages(part.text, passages) : part.text
-            return ["role": part.user ? "user" : "model", "parts": images + [["text": text.isEmpty ? "Regarde l'image jointe." : text]]]
+            return ["role": part.user ? "user" : "model", "parts": images + [["text": text.isEmpty ? "Regarde ce qui est joint." : text]]]
         }
         let body: [String: Any] = ["system_instruction": ["parts": [["text": system]]], "contents": contents,
                                    "generationConfig": ["maxOutputTokens": short ? 2000 : 16_000]]
@@ -181,13 +154,8 @@ enum ChatWire {
                                                                    "messages": [["role": "system", "content": system]] + messages])
     }
 
-    // MARK: Titre
-
-    /// La demande de titre part au même fournisseur que la discussion ; chez Claude, au modèle le moins cher.
+    /// La demande de titre part au même fournisseur que la discussion.
     static func titleRequest(_ engine: ChatEngine, question: String, answer: String) throws -> URLRequest {
-        let model = engine.maker == .claude ? ChatEngine(id: ClaudeConfig.models.first { $0.id.contains("haiku") }?.id ?? engine.id) : engine
-        return try request(model, parts: [Part(user: true, text: ChatPrompt.titleQuestion(question, answer))],
-                           system: ChatPrompt.titleRule,
-                           short: true)
+        try request(engine, parts: [Part(user: true, text: ChatPrompt.titleQuestion(question, answer))], system: ChatPrompt.titleRule, short: true)
     }
 }

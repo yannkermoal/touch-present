@@ -6,10 +6,15 @@ struct ChatTextView: View {
     var streaming = false
     /// Largeur disponible, pour les schémas.
     let width: CGFloat
+    /// Ouvre une création ; nil : elle reste du code.
+    var open: ((Creation) -> Void)?
 
     var body: some View {
+        let blocks = ChatText.blocks(raw, streaming: streaming)
+        // Un nombre impair de repères : le dernier bloc est encore en train de s'écrire.
+        let writing = streaming && raw.components(separatedBy: "```").count.isMultiple(of: 2) ? blocks.count - 1 : nil
         VStack(alignment: .leading, spacing: 11) {
-            ForEach(Array(ChatText.blocks(raw, streaming: streaming).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(blocks.enumerated()), id: \.offset) { place, block in
                 switch block {
                 case .heading(let level, let text):
                     words(text).font(Nacre.display(level == 1 ? 20 : level == 2 ? 17 : 14.5, .semibold)).padding(.top, 5)
@@ -27,12 +32,20 @@ struct ChatTextView: View {
                     words(text).font(.system(size: 14)).foregroundStyle(Color.white.opacity(0.72)).padding(.leading, 14)
                         .overlay(alignment: .leading) { Capsule().fill(Color.white.opacity(0.25)).frame(width: 2.5) }
                 case .rule: Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1).padding(.vertical, 4)
-                case .code(let language, let code): ChatCode(language: language, code: code).padding(.top, 4)
+                case .code(let language, let code): self.code(language, code, writing: place == writing).padding(.top, 4)
                 case .drawn(let drawn): self.drawn(drawn).padding(.top, 4)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func code(_ language: String, _ code: String, writing: Bool) -> some View {
+        if writing, open != nil, ["html", "svg", "markdown", "md"].contains(language.lowercased()) {
+            ChatCreationPending(lines: code.split(separator: "\n").count)
+        } else if !writing, let open, let creation = Creation(language: language, code: code) {
+            ChatCreationCard(creation: creation, open: open)
+        } else { ChatCode(language: language, code: code) }
     }
 
     private func words(_ text: String) -> some View {
@@ -69,7 +82,7 @@ private struct ChatCode: View {
             .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 4)
             .background(Color.white.opacity(0.05))
             ScrollView(.horizontal) {
-                Text(verbatim: code).font(.system(size: 12.5, design: .monospaced)).lineSpacing(2).textSelection(.enabled)
+                Text(CodePaint.paint(code, language: language)).font(.system(size: 12.5, design: .monospaced)).lineSpacing(2).textSelection(.enabled)
                     .fixedSize().padding(14)
             }
         }

@@ -127,7 +127,7 @@ struct TalkView: View {
                 let wasThis = speaking == message.id
                 reader.stop()
                 if !wasThis {
-                    reader.toggle(AnswerBlocks.spoken(message.text))
+                    reader.toggle(ChatText.spoken(message.text))
                     speaking = message.id
                 }
             }
@@ -207,24 +207,11 @@ private struct LiveAnswer: View {
             let isBusy = text.isEmpty || draft.stage != nil
             VStack(alignment: .leading, spacing: 14) {
                 if isBusy || !draft.thought.isEmpty || !draft.steps.isEmpty {
-                    Pondering(thought: draft.thought.isEmpty ? nil : draft.thought, seconds: Int(draft.pondered.rounded()), steps: draft.steps, status: isBusy ? status(draft) : nil)
+                    Pondering(thought: draft.thought.isEmpty ? nil : draft.thought, seconds: Int(draft.pondered.rounded()), steps: draft.steps, status: isBusy ? draft.status(searches: talks.talk(id)?.options.library != nil) : nil)
                 }
                 if !text.isEmpty { AnswerBlocks(raw: text, streaming: true) }
             }
             .accessibilityElement(children: .contain).accessibilityLabel("Réponse en cours")
-        }
-    }
-
-    private func status(_ draft: ClaudeDraft) -> String {
-        switch draft.stage {
-        case .searching(let query): return query.isEmpty ? String(localized: "Recherche sur le Web…") : String(localized: "Recherche sur le Web : « \(query) »")
-        case .thinking: return String(localized: "Réflexion…")
-        case .reading(let page): return page.isEmpty ? String(localized: "Lecture d'une page…") : String(localized: "Lecture de \(page)…")
-        case .working: return draft.steps.last.map { $0.title + "…" } ?? String(localized: "Calcul…")
-        case .collecting: return String(localized: "Réception des fichiers…")
-        case nil:
-            guard draft.author == nil, talks.talk(id)?.options.library != nil else { return String(localized: "Réflexion…") }
-            return String(localized: "Recherche dans vos documents…")
         }
     }
 }
@@ -243,7 +230,7 @@ private struct Pondering: View {
             Button { withAnimation(.snappy(duration: 0.25)) { isOpen.toggle() } } label: {
                 HStack(spacing: 10) {
                     if status != nil { ProgressView().controlSize(.small) } else { Image(systemName: "sparkle").font(.footnote.weight(.semibold)) }
-                    Text(status ?? summary).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(status ?? ChatStep.summary(thought: thought, seconds: seconds, steps: steps)).lineLimit(2).multilineTextAlignment(.leading)
                     if hasMore { Image(systemName: "chevron.right").font(.caption.weight(.bold)).rotationEffect(.degrees(isOpen ? 90 : 0)) }
                 }
                 .font(.subheadline).foregroundStyle(Nacre.secondary).frame(minHeight: 32).contentShape(.rect)
@@ -262,18 +249,6 @@ private struct Pondering: View {
     }
 
     private var hasMore: Bool { thought != nil || !steps.isEmpty }
-
-    /// « Réflexion de 8 s · 2 recherches · 1 page lue ».
-    private var summary: String {
-        func count(_ kind: ChatStep.Kind) -> Int { steps.filter { $0.kind == kind }.count }
-        let searches = count(.search), pages = count(.page), runs = count(.code)
-        var parts: [String] = []
-        if thought != nil { parts.append((seconds ?? 0) > 0 ? String(localized: "Réflexion de \(seconds ?? 0) s") : String(localized: "Réflexion")) }
-        if searches > 0 { parts.append(searches == 1 ? String(localized: "1 recherche") : String(localized: "\(searches) recherches")) }
-        if pages > 0 { parts.append(pages == 1 ? String(localized: "1 page lue") : String(localized: "\(pages) pages lues")) }
-        if runs > 0 { parts.append(runs == 1 ? String(localized: "1 calcul") : String(localized: "\(runs) calculs")) }
-        return parts.joined(separator: " · ")
-    }
 }
 
 private struct StepRow: View {
@@ -281,7 +256,7 @@ private struct StepRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: step.kind == .search ? "magnifyingglass" : step.kind == .page ? "globe" : "terminal").font(.footnote).foregroundStyle(Nacre.secondary).frame(width: 18)
+            Image(systemName: step.icon).font(.footnote).foregroundStyle(Nacre.secondary).frame(width: 18)
             VStack(alignment: .leading, spacing: 5) {
                 Text(step.title).font(.subheadline.weight(.medium))
                 if let detail = step.detail {

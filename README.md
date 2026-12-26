@@ -351,11 +351,22 @@ Vos réglages, vos clés et vos notes sont conservés, et les dossiers « Touch 
 
 ### Discussions avec l'IA (⌃⌥I)
 - **Une fenêtre pour échanger longuement** avec Claude, Gemini (avec votre propre clé) ou un modèle local. Le modèle se
-  choisit sous chaque message. La réponse s'écrit au fil de l'eau ; on peut l'arrêter, la refaire, corriger sa dernière
-  question ou repartir d'un message dans une nouvelle discussion.
+  choisit sous chaque message. La réponse s'écrit au fil de l'eau ; on peut l'arrêter, la refaire (avec un autre modèle si
+  on veut) ou repartir d'un message dans une nouvelle discussion.
+- **Une page épurée** : une salutation et la zone de saisie. Les pièces jointes, les réglages et quelques idées pour
+  commencer sont dans le menu « + » ; seuls les réglages en marche se montrent.
+- **Réflexion visible** (Claude) : une ligne résume ce que l'IA a fait (réflexion, recherches, pages lues), un clic la déplie.
+- **Corriger n'importe quelle question** : l'ancienne version et sa suite restent accessibles avec les flèches ‹ 1/2 ›.
+- **Créations** : une page interactive, un dessin ou un document s'ouvre à côté de la discussion, avec son code et ses
+  versions. Les pages sont coupées d'Internet.
+- **Fichiers** (Claude, à activer dans « + ») : Excel, Word, PowerPoint, PDF ou calculs, préparés sur une machine d'Anthropic.
+- **Projets** : des discussions rangées ensemble, avec leurs consignes et leurs documents. Quatre **styles** de réponse au choix.
+- **Conversation vocale** : le bouton rond ; Espace envoie ou reprend la parole, Échap termine.
+- **Discussion éphémère** : elle s'efface dès qu'on la quitte.
 - **Images et documents** : collez, glissez ou capturez une zone de l'écran ; joignez un PDF, un fichier Word ou texte.
   L'IA lit les images, elle n'en fabrique pas.
-- **Schémas, graphiques, tableaux et code** dessinés dans la réponse. Une galerie réunit les images envoyées et les schémas.
+- **Schémas, graphiques, tableaux et code** dessinés dans la réponse. Une galerie réunit les images envoyées,
+  les schémas et les créations.
 - **Historique** : discussions classées par date, titre automatique, recherche dans tous les messages, épinglage,
   export en Markdown, suppression annulable. Il reste sur ce Mac.
 - **Recherche Web et réflexion longue** avec Claude ; **vos bibliothèques**, seulement dans les discussions où vous le demandez.
@@ -513,7 +524,7 @@ transcription transcribe.cpp, fourni compilé dans `Vendor/transcribe.cpp`.
 |---|---|
 | `AppDelegate.swift`, `AppMover.swift` | icône de la barre des menus, raccourcis globaux, premier lancement, rangement dans Applications |
 | `Panel.swift`, `Glass.swift`, `Nacre.swift` | panneau de contrôle, éléments en verre et style Nacre noire |
-| `ChatStore.swift`, `ChatWire.swift`, `ChatModel.swift`, `ChatView.swift`, `ChatComposer.swift`, `ChatText.swift` | discussions avec l'IA : historique, requêtes, fenêtre, saisie et mise en forme |
+| `ChatStore.swift`, `ChatWire.swift`, `ChatModel.swift`, `ChatView.swift`, `ChatComposer.swift`, `ChatText.swift`, `ChatReply.swift`, `ChatCreation.swift`, `ChatProjects.swift`, `ChatVoice.swift` | discussions avec l'IA : historique, requêtes, fenêtre, saisie, réponses, créations, projets et voix |
 | `Dock.swift`, `Shortcuts.swift` | dock « Îlots » et ses notifications, fenêtre des raccourcis |
 | `Library.swift`, `FolderWatcher.swift`, `ImageIndex.swift`, `LinkedPassages.swift`, `Terminal.swift`, `TerminalScreen.swift` | bibliothèques (index local SQLite FTS5, mis à jour quand un fichier change, filtre par date, documents liés par le sens, images lues sur ce Mac), terminal du lanceur et agents de code |
 | `DeepAnswer.swift`, `Reranker.swift`, `SearchBench.swift` | modes de réponse Étendu et Expert, reranker, mesure de la recherche |
@@ -524,7 +535,7 @@ transcription transcribe.cpp, fourni compilé dans `Vendor/transcribe.cpp`.
 | `Diagram.swift`, `DataChart.swift`, `SlideFigure.swift` | schémas, graphiques et tableaux, dans les réponses et sur les diapos |
 | `ListeningMode.swift`, `Suggestions.swift` | mode écoute : fenêtre, questions entendues, réponses proposées |
 | `AnswerMemory.swift` | réponses gardées d'une écoute à l'autre, extraits, choix du modèle (commun avec l'iPhone) |
-| `RemoteLink.swift`, `NoteFormat.swift`, `Slides.swift`, `AnswerText.swift`, `TaskInfo.swift`, `TaskEntry.swift`, `ChatTalk.swift`, `AnswerBlocks.swift` | communs avec l'app iPhone : liaison chiffrée, format des post-it et des tâches, dates, projets et phrases des tâches, diapos, texte des réponses, discussions |
+| `RemoteLink.swift`, `NoteFormat.swift`, `Slides.swift`, `AnswerText.swift`, `TaskInfo.swift`, `TaskEntry.swift`, `ChatTalk.swift`, `AnswerBlocks.swift`, `ChatBranches.swift`, `ChatOrder.swift`, `ChatStyle.swift`, `ClaudeClient.swift`, `CodePaint.swift`, `Creation.swift`, `Phrases.swift`, `VoiceTalk.swift`, `VoiceOrb.swift` | communs avec l'app iPhone : liaison chiffrée, format des post-it et des tâches, dates, projets et phrases des tâches, diapos, texte des réponses, discussions |
 | `Ear.swift`, `Hearing.swift`, `VaultFiles.swift`, `NoteSync.swift`, `RehearsalStats.swift` | communs aussi : transcription continue, repérage des questions, documents, fusion des carnets, bilan de répétition |
 | `PhoneRoutes.swift`, `PhoneQuestions.swift`, `PhoneNotebook.swift` | ce que le Mac répond à l'iPhone : documents, questions, écoute, carnet |
 | `RemoteControl.swift`, `ScreenRecorder.swift`, `ScreenShare.swift` | télécommande iPhone et questions du public, enregistrement vidéo, mode Démo au partage d'écran |

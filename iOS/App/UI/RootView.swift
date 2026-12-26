@@ -10,6 +10,7 @@ struct RootView: View {
     @Environment(PhoneAI.self) private var ai
     @Environment(Router.self) private var router
     @Environment(\.scenePhase) private var phase
+    @State private var isTalking = false
 
     var body: some View {
         @Bindable var stage = stage
@@ -50,9 +51,10 @@ struct RootView: View {
             }
         }
         // L'écran s'éteindrait sur scène ou en pleine réunion, et le micro avec.
-        .onChange(of: stage.isOpen || listening.isOn || rehearsal.state != .off || VoiceTalk.shared.isOn, initial: true) { _, isBusy in
+        .onChange(of: stage.isOpen || listening.isOn || rehearsal.state != .off || isTalking, initial: true) { _, isBusy in
             UIApplication.shared.isIdleTimerDisabled = isBusy
         }
+        .onReceive(VoiceTalk.shared.$state) { isTalking = $0 != .off }
         // La répétition suit les diapos, scène réduite comprise.
         .onChange(of: stage.page?.index) { if let page = stage.page { rehearsal.mark(page.index - 1, page.title) } }
         .sheet(item: Binding { stage.isOpen ? nil : rehearsal.report } set: { rehearsal.report = $0 }) { RehearsalReport(report: $0) }

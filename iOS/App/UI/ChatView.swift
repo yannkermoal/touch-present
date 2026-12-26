@@ -54,7 +54,7 @@ struct ChatView: View {
         let draft = talks.draft(for: nil)
         NavigationStack(path: $path) {
             Group {
-                if talks.kept.isEmpty, talks.projects.isEmpty { ScrollView { welcome } } else { history }
+                if talks.kept.isEmpty, talks.projects.isEmpty { ScrollView { welcome }.defaultScrollAnchor(.center, for: .alignment) } else { history }
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Nacre.ink)
@@ -132,33 +132,11 @@ struct ChatView: View {
     }
 
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("De quoi parle-t-on ?").font(.largeTitle.bold())
-                Text("Posez une question, montrez une photo ou un document, demandez un schéma. Vos discussions restent sur cet iPhone.")
-                    .foregroundStyle(Nacre.secondary)
-            }
-            VStack(spacing: 10) {
-                idea("photo", String(localized: "Explique-moi cette image"))
-                idea("point.3.connected.trianglepath.dotted", String(localized: "Dessine le schéma d'une architecture Web classique"))
-                idea("macwindow", String(localized: "Crée un petit jeu pour patienter"))
-                idea("tablecells", String(localized: "Compare trois idées dans un tableau"))
-            }
+        VStack(spacing: 14) {
+            ChatGreeting()
+            Text("Vos discussions restent sur cet iPhone.").font(.subheadline).foregroundStyle(Nacre.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20).padding(.top, 28)
-    }
-
-    private func idea(_ icon: String, _ text: String) -> some View {
-        Button { talks.draft(for: nil).text = text } label: {
-            HStack(spacing: 14) {
-                Image(systemName: icon).foregroundStyle(Nacre.secondary).frame(width: 26)
-                Text(text).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-            }
-            .padding(16).frame(maxWidth: .infinity, minHeight: 56).card(radius: 18).contentShape(.rect(cornerRadius: 18))
-        }
-        .buttonStyle(.plain).disabled(!ai.hasKey)
+        .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(24)
     }
 
     private var keyless: some View {

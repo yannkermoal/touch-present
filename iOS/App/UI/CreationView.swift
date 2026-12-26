@@ -146,27 +146,24 @@ private struct WebPane: UIViewRepresentable {
         let html = html
         Task {
             // Sans la règle qui coupe le réseau, la page ne s'ouvre pas.
-            guard let wall = await Self.wall(), context.coordinator.html == html else { return }
+            guard let wall = await CreationWall.rules(), context.coordinator.html == html else { return }
             view.configuration.userContentController.removeAllContentRuleLists()
             view.configuration.userContentController.add(wall)
             view.loadHTMLString(html, baseURL: nil)
         }
     }
 
-    private static func wall() async -> WKContentRuleList? {
-        // Ce langage de filtres ne connaît pas le « ou » : une règle par protocole.
-        let rule = "[" + ["https?", "wss?", "ftp", "file"].map { #"{"trigger":{"url-filter":"^\#($0):"},"action":{"type":"block"}}"# }.joined(separator: ",") + "]"
-        return try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "leurenn-hors-ligne", encodedContentRuleList: rule)
-    }
-
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var html: String?
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .cancel }
-            if ["about", "data", "blob"].contains(scheme) { return .allow }
-            if action.navigationType == .linkActivated, ["http", "https"].contains(scheme) { await UIApplication.shared.open(url) }
-            return .cancel
+            switch CreationWall.decide(action) {
+            case .stay: return .allow
+            case .leave(let url):
+                await UIApplication.shared.open(url)
+                return .cancel
+            case .refuse: return .cancel
+            }
         }
 
         // Un jeu annonce souvent la fin d'une partie de cette façon.

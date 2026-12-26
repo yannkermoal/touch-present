@@ -13,21 +13,11 @@ struct ProjectView: View {
     var body: some View {
         let project = talks.project(id), list = talks.talks(in: id)
         List {
-            if let project, !project.instructions.isEmpty {
-                Button { edited = project } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Consignes").font(.footnote.weight(.semibold)).foregroundStyle(Nacre.secondary)
-                        Text(project.instructions).font(.subheadline).lineLimit(4).multilineTextAlignment(.leading)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(16).card(radius: 20).contentShape(.rect(cornerRadius: 20))
-                }
-                .buttonStyle(.plain).listRowBackground(Color.clear).listRowSeparator(.hidden)
-            }
             ForEach(list) { talk in TalkButton(talk: talk, renaming: $renaming) { open(talk.id) } }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(Nacre.ink)
         .overlay {
-            if list.isEmpty, project?.instructions.isEmpty != false {
+            if list.isEmpty {
                 ContentUnavailableView("Aucune discussion dans ce projet", systemImage: "folder", description: Text("Écrivez ci-dessous : la discussion suivra les consignes du projet et consultera ses documents."))
             }
         }

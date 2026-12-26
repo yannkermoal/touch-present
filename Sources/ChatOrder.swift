@@ -1,6 +1,7 @@
 import Foundation
 
-/// Ce qui part à Claude pour un message d'une discussion.
+// Ce qui part à l'IA pour un message d'une discussion. Fichier commun au Mac et à l'iPhone.
+
 struct ChatOrder: Sendable {
     /// La discussion, le nouveau message à la fin.
     var parts: [ChatPart]
@@ -18,12 +19,25 @@ struct ChatOrder: Sendable {
     var instructions = ""
     var project: ChatProject?
 
+    /// Comment demander un dessin, et à qui l'app ne sait pas citer seul, comment numéroter ses sources.
+    var drawing = ChatPrompt.drawingRule
+    var numbering = ""
+    /// Faux pour un petit modèle local : les créations le dépassent.
+    var creates = true
+
     /// Recherches et lectures de pages permises pour une réponse.
     static let searches = 3, pages = 4
 
+    #if os(macOS)
+    private static let app = "une app Mac", page = "à l'aise dans une fenêtre large comme étroite", screen = ""
+    #else
+    private static let app = "une app iPhone", page = "pensée pour un écran de téléphone"
+    private static let screen = " L'écran est étroit : un schéma va de haut en bas (flowchart TD), un tableau a peu de colonnes."
+    #endif
+
     private static let creationRule = """
          L'app ouvre tes créations en grand. Pour une page Web, un jeu, un outil interactif ou une maquette, écris un seul bloc \
-        ```html : une page complète (<!DOCTYPE html>, avec un <title> court), pensée pour un écran de téléphone, sans aucune \
+        ```html : une page complète (<!DOCTYPE html>, avec un <title> court), \(page), sans aucune \
         ressource extérieure ni accès au réseau, sans localStorage. Pour une illustration, un bloc ```svg avec un <title>. Pour un long \
         document à garder ou à envoyer (compte rendu, courrier, article), un bloc ```markdown qui commence par son titre en « # », sans bloc de code dedans. \
         Quand on te demande de modifier une création, réécris-la en entier avec le même titre. Une réponse ordinaire reste du texte simple.
@@ -39,12 +53,12 @@ struct ChatOrder: Sendable {
         """
 
     var system: String {
-        var text = ChatPrompt.base(app: "une app iPhone", web: web)
+        var text = ChatPrompt.base(app: Self.app, web: web)
         if web, !spoken { text += " Quand la personne donne une adresse, lis la page." }
-        if !passages.isEmpty { text += ChatPrompt.passagesRule }
+        if !passages.isEmpty { text += ChatPrompt.passagesRule + numbering }
         if spoken { text = text.inAppLanguage + Self.spokenRule } else {
-            text = (text + ChatPrompt.drawingRule).inAppLanguage + " L'écran est étroit : un schéma va de haut en bas (flowchart TD), un tableau a peu de colonnes."
-            text += Self.creationRule
+            text = (text + drawing).inAppLanguage + Self.screen
+            if creates { text += Self.creationRule }
             if files { text += Self.filesRule }
             if let style { text += "\n\n" + style.rule }
         }
@@ -57,6 +71,30 @@ struct ChatOrder: Sendable {
 
 extension ClaudeClient {
     func chat(_ order: ChatOrder) -> AsyncThrowingStream<ClaudeDraft, any Error> { stream { try request(order) } }
+
+    /// La réponse, reçue au fil de l'eau. Un outil coupé pour cette clé ne l'empêche pas : elle vient sans lui, et le mot
+    /// rendu le dit.
+    func reply(to order: ChatOrder, _ receive: @MainActor (ClaudeDraft) -> Void) async throws -> String? {
+        var order = order, why: String?
+        while true {
+            do {
+                for try await draft in chat(order) {
+                    if Task.isCancelled { return nil }
+                    await receive(draft)
+                }
+                return why
+            } catch let error as Failure where error.lostContainer && order.container != nil {
+                // La machine a expiré : une neuve prend la suite.
+                order.container = nil
+            } catch let error as Failure where error.refusesFiles && order.files {
+                order.files = false
+                why = String(localized: "La création de fichiers est désactivée pour cette clé, dans la Console Claude.")
+            } catch let error as Failure where error.refusesWeb && order.web {
+                order.web = false
+                why = String(localized: "La recherche sur le Web est désactivée pour cette clé, dans la Console Claude.")
+            }
+        }
+    }
 
     func request(_ order: ChatOrder) throws -> URLRequest {
         let messages: [[String: Any]] = order.parts.enumerated().map { place, part in

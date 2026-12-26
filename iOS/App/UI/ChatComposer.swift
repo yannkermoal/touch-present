@@ -98,11 +98,35 @@ struct ChatComposer: View {
                     }
                 }
             }
+            if draft.isEmpty, !draft.isEditing {
+                Menu("Partir d'une idée", systemImage: "lightbulb") {
+                    ForEach(ChatIdea.allCases) { idea in
+                        Button(idea.name, systemImage: idea.icon) {
+                            if idea == .file { draft.options.files = true }
+                            draft.text = idea.start
+                            isWriting = true
+                        }
+                    }
+                }
+            }
+            Section {
+                Toggle("Chercher sur le Web", systemImage: "globe", isOn: $draft.options.web)
+                Toggle("Réfléchir plus longtemps", systemImage: "brain", isOn: $draft.options.deep)
+                Toggle("Créer des fichiers et calculer", systemImage: "doc.badge.gearshape", isOn: Binding { draft.options.files == true } set: { draft.options.files = $0 ? true : nil })
+            }
             Picker("Style de réponse", systemImage: "textformat", selection: $draft.options.style) {
                 Text("Normal").tag(String?.none)
                 ForEach(ChatStyle.allCases) { Text($0.name).tag(String?.some($0.rawValue)) }
             }
             .pickerStyle(.menu)
+            if !shelf.isEmpty {
+                Picker("Consulter mes documents", systemImage: "books.vertical", selection: $draft.options.library) {
+                    Text("Aucun document").tag(String?.none)
+                    Text("Toutes les bibliothèques").tag(String?.some("all"))
+                    ForEach(shelf.libraries) { Text($0.name).tag(String?.some($0.id.uuidString)) }
+                }
+                .pickerStyle(.menu)
+            }
         }
         .font(.body.weight(.semibold)).foregroundStyle(.white).buttonStyle(IconButton(width: 36, height: 36, fill: .white.opacity(0.10)))
     }
@@ -173,23 +197,10 @@ struct ChatComposer: View {
         if let style = draft.options.style.flatMap(ChatStyle.init) {
             chip(style.name, "textformat", isOn: true, hint: "Revenir au style normal") { draft.options.style = nil }
         }
-        chip(String(localized: "Web"), "globe", isOn: draft.options.web, hint: "Chercher sur le Web") { draft.options.web.toggle() }
-        chip(String(localized: "Réflexion"), "brain", isOn: draft.options.deep, hint: "Réponse plus réfléchie, plus lente") { draft.options.deep.toggle() }
-        chip(String(localized: "Fichiers"), "doc.badge.gearshape", isOn: draft.options.files == true, hint: "Créer des fichiers Excel, Word, PowerPoint ou PDF, et calculer") {
-            draft.options.files = draft.options.files == true ? nil : true
-        }
-        if !shelf.isEmpty {
-            Menu {
-                Picker("Documents", selection: $draft.options.library) {
-                    Text("Aucun document").tag(String?.none)
-                    Text("Toutes les bibliothèques").tag(String?.some("all"))
-                    ForEach(shelf.libraries) { Text($0.name).tag(String?.some($0.id.uuidString)) }
-                }
-            } label: {
-                ChipLabel(title: library ?? String(localized: "Documents"), icon: "books.vertical", isOn: library != nil)
-            }
-            .accessibilityLabel("Consulter vos documents").accessibilityValue(library ?? String(localized: "Aucun document"))
-        }
+        // Seuls les réglages en marche se montrent ; un toucher les coupe.
+        if draft.options.deep { chip(String(localized: "Réflexion"), "brain", isOn: true, hint: "Désactive ce réglage") { draft.options.deep = false } }
+        if draft.options.files == true { chip(String(localized: "Fichiers"), "doc.badge.gearshape", isOn: true, hint: "Désactive ce réglage") { draft.options.files = nil } }
+        if let library, !shelf.isEmpty { chip(library, "books.vertical", isOn: true, hint: "Désactive ce réglage") { draft.options.library = nil } }
     }
 
     private var library: String? {
@@ -199,7 +210,7 @@ struct ChatComposer: View {
 
     private func chip(_ title: String, _ icon: String, isOn: Bool, hint: LocalizedStringKey, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { ChipLabel(title: title, icon: icon, isOn: isOn) }
-            .buttonStyle(.plain).accessibilityLabel(hint).accessibilityAddTraits(isOn ? .isSelected : [])
+            .buttonStyle(.plain).accessibilityLabel(title).accessibilityHint(hint).accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     // MARK: Dictée et envoi

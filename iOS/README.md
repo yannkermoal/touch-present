@@ -42,7 +42,10 @@ ou plus récent, et watchOS 26 pour l'app Apple Watch. En préparation : l'app n
   texte joints, réponses écrites au fur et à mesure, schémas, graphiques, tableaux et code dessinés, recherche sur le Web
   avec ses sources, réflexion approfondie, vos bibliothèques consultées, dictée et lecture à voix haute. Arrêter,
   refaire avec un autre modèle, corriger une question, repartir d'une réponse. L'historique se cherche, s'épingle, se
-  renomme et se partage ; une suppression s'annule. Il faut votre clé API Claude ; les discussions restent sur l'iPhone.
+  renomme et se partage ; une suppression s'annule. La réflexion de l'IA se déplie ; une question corrigée garde ses
+  anciennes versions. Créations interactives (coupées d'Internet), fichiers Excel, Word, PowerPoint ou PDF, projets avec
+  leurs consignes, styles de réponse, discussion éphémère et conversation vocale. Réglages et idées pour commencer dans
+  le menu « + ». Il faut votre clé API Claude ; les discussions restent sur l'iPhone.
 - **Questions à vos bibliothèques** : posez une question dans l'onglet « Demander », au clavier ou en la dictant. Le Mac
   cherche dans vos bibliothèques, rédige la réponse avec l'IA choisie dans ses réglages, et l'iPhone l'affiche avec les
   passages qui l'appuient, dont vous pouvez ouvrir le document. Une question de suivi reprend la conversation. Vous pouvez
@@ -135,7 +138,7 @@ APP_IDENTIFIER = un.identifiant.a.vous
 | `Watch` | app Apple Watch : micro, écran, vibrations |
 | `Wrist` | commun à l'iPhone et à la montre : messages et son compressé |
 | `Tests` | API Claude, discussions, copie des bibliothèques, montre, format des fichiers, carnet et sa fusion, idées, questions, écoute, Markdown, bilan, chronomètre, diaporama, QR code |
-| `../Sources` | fichiers communs avec le Mac : `RemoteLink`, `NoteFormat`, `Slides`, `AnswerText`, `Ear`, `Hearing`, `VaultFiles`, `NoteSync`, `RehearsalStats`, `ClaudeWire`, `Prompts`, `ChatTalk`, `AnswerBlocks`, `Diagram`, `DataChart`, `ViewState` |
+| `../Sources` | fichiers communs avec le Mac : `RemoteLink`, `NoteFormat`, `Slides`, `AnswerText`, `Ear`, `Hearing`, `VaultFiles`, `NoteSync`, `RehearsalStats`, `ClaudeWire`, `Prompts`, `ChatTalk`, `AnswerBlocks`, `Diagram`, `DataChart`, `ViewState`, `ChatBranches`, `ChatOrder`, `ChatStyle`, `ClaudeClient`, `CodePaint`, `Creation`, `Phrases`, `VoiceTalk`, `VoiceOrb` |
 
 Les textes sont en français dans le code, l'anglais est dans `Shared/en.lproj/Localizable.strings` et, pour la montre, `Watch/en.lproj/Localizable.strings`.
 

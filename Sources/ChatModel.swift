@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Image agrandie dans la fenêtre : une pièce jointe, ou un schéma dessiné par l'app.
+/// Une image envoyée, un schéma dessiné par l'app, ou une création de l'IA.
 struct ChatPicture: Identifiable {
     let id: String
     let name: String
@@ -11,6 +11,7 @@ struct ChatPicture: Identifiable {
     let date: Date
     var file: URL?
     var visual: Visual?
+    var creation: Creation?
 
     @MainActor func image() -> CGImage? {
         file.flatMap { ImageText.load($0, side: 4096) } ?? visual.flatMap { VisualExport.image($0) }
@@ -25,13 +26,23 @@ final class ChatModel: ObservableObject {
     /// nil : nouvelle discussion, pas encore enregistrée.
     @Published private(set) var current: UUID?
     @Published var gallery = false
+    /// Le projet ouvert : ses discussions, et de quoi en commencer une.
+    @Published private(set) var project: UUID?
+    @Published var editedProject: ChatProject?
+    /// La prochaine discussion ne sera pas gardée.
+    @Published var passes = false
+    /// La création ouverte à côté de la discussion, ou à sa place.
+    @Published private(set) var creation: Creation?
+    @Published var creationFills = false
+    /// La conversation à voix haute est ouverte.
+    @Published private(set) var talksAloud = false
     @Published var query = ""
     @Published var draft = ""
     @Published var uploads: [ChatUpload] = []
     /// Fichiers en cours de lecture.
     @Published private(set) var reading = 0
     @Published var options: ChatOptions { didSet { if options != oldValue { keepOptions() } } }
-    /// Dernier message en cours de correction.
+    /// La question en cours de correction.
     @Published private(set) var editing: UUID?
     @Published private(set) var focus = 0
     @Published private(set) var searchFocus = 0
@@ -40,7 +51,7 @@ final class ChatModel: ObservableObject {
     @Published var renaming: UUID?
     @AppStorage("chatSidebar") var sidebar = true
 
-    /// Messages commencés, par discussion (« » : la nouvelle).
+    /// Messages commencés, par discussion ou projet (nil : la nouvelle).
     private var drafts: [UUID?: (text: String, uploads: [ChatUpload])] = [:]
     private var loading = false
     private var relay: AnyCancellable?
@@ -53,37 +64,119 @@ final class ChatModel: ObservableObject {
     }
 
     var talk: ChatTalk? { store.talk(current) }
+    private var place: UUID? { current ?? project }
+    /// La discussion affichée, ou celle qui va commencer, ne laissera rien.
+    var isPassing: Bool { current == nil ? passes && project == nil : store.isPassing(current) }
     var live: ClaudeAnswer? { current.flatMap { store.live[$0] } }
     var answering: Bool { live != nil }
     var engine: ChatEngine? { options.usable }
     var canSend: Bool {
         !answering && reading == 0 && engine != nil && (!uploads.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
+    /// Rien d'écrit ni de joint : le bouton d'envoi propose de parler.
+    var isBlank: Bool { !answering && reading == 0 && editing == nil && uploads.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var placeholder: String {
-        engine == nil ? String(localized: "Ajoutez une IA dans Réglages › IA pour commencer") : talk == nil ? String(localized: "Posez une question, collez une image…") : String(localized: "Répondre…")
+        engine == nil ? String(localized: "Ajoutez une IA dans Réglages › IA pour commencer") : talk == nil ? String(localized: "Comment puis-je vous aider ?") : String(localized: "Répondre…")
     }
 
     // MARK: Navigation
 
-    func open(_ id: UUID?) {
+    func open(_ id: UUID?) { go(to: id, project: nil) }
+    func newTalk() { open(nil) }
+    func openProject(_ id: UUID) { go(to: nil, project: id) }
+
+    private func go(to id: UUID?, project new: UUID?) {
         viewer = nil
         gallery = false
         renaming = nil
-        if id != current {
+        if id != current || new != project {
             if editing != nil { cancelEditing() }
-            drafts[current] = (draft, uploads)
-            current = id
-            let kept = drafts.removeValue(forKey: id)
+            let left = current
+            drafts[place] = (draft, uploads)
+            (current, project) = (id, new)
+            let kept = drafts.removeValue(forKey: place)
             draft = kept?.text ?? ""
             uploads = kept?.uploads ?? []
+            passes = false
+            creation = nil
             loading = true
             options = store.talk(id)?.options ?? ChatOptions.last
             loading = false
+            // Une discussion éphémère s'efface quand on la quitte.
+            if store.isPassing(left), !store.isPassing(id) {
+                drafts[left] = nil
+                store.forgetPassing()
+            }
         }
         focus += 1
     }
 
-    func newTalk() { open(nil) }
+    /// La fenêtre se ferme.
+    func leave() {
+        endVoice()
+        if store.isPassing(current) { newTalk() }
+    }
+
+    // MARK: Projets
+
+    /// La discussion qui attend la création du projet pour y entrer.
+    private var movesNext: UUID?
+
+    func newProject(for talk: UUID? = nil) {
+        movesNext = talk
+        editedProject = ChatProject()
+    }
+
+    func save(_ project: ChatProject) {
+        let isNew = store.project(project.id) == nil
+        store.save(project)
+        editedProject = nil
+        if let talk = movesNext { store.move(talk, to: project.id) } else if isNew { openProject(project.id) }
+        movesNext = nil
+    }
+
+    func deleteProject(_ project: ChatProject) {
+        editedProject = nil
+        if self.project == project.id { newTalk() }
+        store.delete(project)
+    }
+
+    // MARK: Créations
+
+    func show(_ creation: Creation?) {
+        if creation == nil { creationFills = false }
+        self.creation = creation
+    }
+
+    /// Les versions de la création ouverte ; la discussion peut en ajouter pendant qu'on la regarde.
+    var creationVersions: [Creation] {
+        guard let creation else { return [] }
+        let all = Creation.versions(of: creation, in: talk?.messages ?? [])
+        return all.contains(creation) ? all : [creation]
+    }
+
+    // MARK: Voix
+
+    func beginVoice() {
+        guard engine != nil, !answering, !talksAloud else { return }
+        ChatWindowController.shared.releaseKeyboard()
+        MainActor.assumeIsolated {
+            ChatReader.shared.stop()
+            VoiceTalk.shared.start(in: current, options: options, project: project, passes: passes)
+        }
+        talksAloud = true
+    }
+
+    func endVoice() {
+        guard talksAloud else { return }
+        talksAloud = false
+        focus += 1
+        let made = MainActor.assumeIsolated { () -> UUID? in
+            VoiceTalk.shared.stop()
+            return VoiceTalk.shared.talk
+        }
+        if let made, made != current { open(made) }
+    }
 
     func searchHistory() { sidebar = true; searchFocus += 1 }
 
@@ -106,27 +199,45 @@ final class ChatModel: ObservableObject {
     func send() {
         guard canSend else { if engine == nil { SettingsWindowController.shared.show(.ai) }; return }
         if let editing, let current {
-            guard talk?.messages.last(where: { $0.role == .user })?.id == editing else { cancelEditing(); return }
-            store.resend(current, text: draft, options: options)
+            store.resend(current, message: editing, text: draft, options: options)
             self.editing = nil
-            draft = drafts.removeValue(forKey: current)?.text ?? ""
-        } else if let id = store.send(draft, uploads: uploads, options: options, in: current) {
+            let kept = drafts.removeValue(forKey: current)
+            draft = kept?.text ?? ""
+            uploads = kept?.uploads ?? []
+        } else if let id = store.send(draft, uploads: uploads, options: options, in: current, project: project, passes: isPassing) {
             draft = ""
             uploads = []
-            current = id
+            // Le message est parti : la page passe à la discussion, sans rien laisser derrière elle.
+            (current, project, passes) = (id, nil, false)
         }
         focus += 1
     }
 
     func stop() { if let current { store.stop(current) } }
-    func retry() { if let current { store.retry(current, options: options) } }
+    /// `engine` : refaire avec un autre modèle.
+    func retry(with engine: String? = nil) {
+        guard let current else { return }
+        if let engine { options.engine = engine }
+        MainActor.assumeIsolated { ChatReader.shared.stop() }
+        store.retry(current, options: options)
+    }
 
-    /// Échap : ferme l'image agrandie, annule la correction, sinon arrête la réponse.
+    /// Échap : ferme ce qui est ouvert par-dessus, annule la correction, sinon arrête la réponse.
     func escape() -> Bool {
+        if talksAloud { endVoice(); return true }
+        if editedProject != nil { editedProject = nil; movesNext = nil; return true }
         if viewer != nil { viewer = nil; return true }
+        if creation != nil { show(nil); return true }
         if editing != nil { cancelEditing(); return true }
         if answering { stop(); return true }
         return false
+    }
+
+    /// Le début d'une demande, le curseur à la fin.
+    func start(_ idea: ChatIdea) {
+        if idea == .file { options.files = true }
+        draft = idea.start
+        focus += 1
     }
 
     func edit(_ message: ChatMessage) {
@@ -156,6 +267,11 @@ final class ChatModel: ObservableObject {
     func take(_ board: NSPasteboard) -> Bool {
         let files = ChatDrop.files(board)
         if !files.isEmpty { attach(files); return true }
+        // Un long texte collé encombrerait le message : il devient une pièce jointe.
+        if let text = board.string(forType: .string), text.count > 3000, editing == nil, room(for: 1) {
+            uploads.append(.pasted(text))
+            return true
+        }
         guard let image = ChatDrop.picture(board) else { return false }
         attach(image, name: String(localized: "Image collée"))
         return true
@@ -258,21 +374,25 @@ final class ChatModel: ObservableObject {
 
     // MARK: Images
 
-    /// Toutes les images envoyées et tous les schémas reçus, du plus récent au plus ancien.
+    /// Toutes les images envoyées, tous les schémas et toutes les créations reçus, du plus récent au plus ancien.
     func pictures(in talks: [ChatTalk]? = nil) -> [ChatPicture] {
         // Une discussion reprise dans une autre partage ses images : chacune n'apparaît qu'une fois.
         var seen = Set<String>()
-        return (talks ?? store.talks).flatMap { talk in
+        return (talks ?? store.kept).flatMap { talk in
             talk.messages.flatMap { message -> [ChatPicture] in
                 let sent = message.attachments.filter { $0.kind == .image && seen.insert($0.file).inserted }.map {
-                    ChatPicture(id: $0.id.uuidString, name: $0.name, talk: talk.id, date: message.date, file: ChatStore.url($0, in: talk.id))
+                    ChatPicture(id: $0.id.uuidString, name: $0.name, talk: talk.id, date: message.date, file: store.url($0, in: talk.id))
                 }
-                guard message.role == .assistant, message.text.contains("```mermaid") else { return sent }
+                guard message.role == .assistant, message.text.contains("```") else { return sent }
+                // La dernière version d'une création remplace les précédentes.
+                let made = Creation.all(in: message.text).filter { Creation.versions(of: $0, in: talk.messages).last == $0 && seen.insert($0.code).inserted }.map {
+                    ChatPicture(id: "\(message.id)-\($0.id)", name: $0.title, talk: talk.id, date: message.date, creation: $0)
+                }
                 let drawn = ChatText.blocks(message.text).enumerated().compactMap { i, block -> ChatPicture? in
                     guard case .drawn(.visual(let visual, let code)) = block, seen.insert(code).inserted else { return nil }
                     return ChatPicture(id: "\(message.id)-\(i)", name: visual.title.isEmpty ? visual.kind : visual.title, talk: talk.id, date: message.date, visual: visual)
                 }
-                return sent + drawn
+                return sent + made + drawn
             }
         }
         .sorted { $0.date > $1.date }
@@ -296,6 +416,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     func newTalk() { show(); ChatModel.shared.newTalk() }
 
+    /// Pendant la conversation à voix haute, les touches ne vont plus au message.
+    func releaseKeyboard() { window?.makeFirstResponder(nil) }
+
     /// La réponse du lanceur devient une discussion, qui s'ouvre.
     func continueTalk(_ answer: ClaudeAnswer) {
         guard let id = ChatModel.shared.store.adopt(answer) else { return }
@@ -315,11 +438,20 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     /// Le raccourci : montre la fenêtre, ou la range si elle est devant.
     func toggle() {
-        if let window, window.isVisible, window.isKeyWindow { window.orderOut(nil) } else { show() }
+        if let window, window.isVisible, window.isKeyWindow { stepAside() } else { show() }
     }
 
     func front() { if window != nil { AppFront.show(window) } }
-    func stepAside() { window?.orderOut(nil) }
+    /// Range la fenêtre ; le micro ne reste jamais ouvert derrière une fenêtre cachée.
+    func stepAside() {
+        ChatModel.shared.endVoice()
+        window?.orderOut(nil)
+    }
+    func windowDidMiniaturize(_ notification: Notification) { ChatModel.shared.endVoice() }
+
+    /// Ferme pour de bon : une discussion éphémère s'efface. Échap et le raccourci, eux, rangent seulement la fenêtre.
+    func close() { window?.performClose(nil) }
+    func windowWillClose(_ notification: Notification) { ChatModel.shared.leave() }
 
     private func makeWindow(_ model: ChatModel) -> NSWindow {
         let w = FrontPanel(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
